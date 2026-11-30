@@ -1,0 +1,49 @@
+import { z } from 'zod';
+import prisma, { type ThirdPartySwap, type ThirdPartySwapRequest } from '../prisma.js';
+import ServiceError from '../utils/ServiceError.js';
+
+const getStatus = (request: ThirdPartySwapRequest, swap: ThirdPartySwap | null) => {
+  if (swap) return swap.status;
+  if (request.srcTxHash) return 'TX_SUBMITTED';
+  return request.expiresAt < new Date() ? 'EXPIRED' : 'WAITING_FOR_DEPOSIT';
+};
+
+export const getSwapkitStatus = async (swapRequestId: string) => {
+  const request = z.uuid().safeParse(swapRequestId).success
+    ? await prisma.thirdPartySwapRequest.findUnique({
+        where: { id: swapRequestId },
+        include: { swap: true },
+      })
+    : null;
+  if (!request || request.provider !== 'SWAPKIT') {
+    throw ServiceError.notFound('swap request not found');
+  }
+  const { swap } = request;
+
+  return {
+    swapRequestId: request.id,
+    status: getStatus(request, swap),
+    originType: request.originType,
+    providers: request.routeProviders,
+    srcAsset: { chain: request.srcChain, asset: request.srcAsset },
+    destAsset: { chain: request.destChain, asset: request.destAsset },
+    srcAddress: request.srcAddress,
+    destAddress: request.destAddress,
+    refundAddress: request.refundAddress,
+    depositAddress: request.depositAddress,
+    depositChannelId: request.depositChannelId,
+    expiresAt: request.expiresAt.toISOString(),
+    expectedSwapInputAmount: request.expectedSwapInputAmount.toFixed(),
+    expectedSwapOutputAmount: request.expectedSwapOutputAmount.toFixed(),
+    expectedMinSwapOutputAmount: request.expectedMinSwapOutputAmount.toFixed(),
+    srcTxHash: request.srcTxHash ?? swap?.txRef ?? null,
+    swapInputAmount: swap?.swapInputAmount?.toFixed() ?? null,
+    swapOutputAmount: swap?.swapOutputAmount?.toFixed() ?? null,
+    refundAmount: swap?.refundAmount?.toFixed() ?? null,
+    effectiveSlippagePercent: swap?.effectiveSlippagePercent?.toFixed() ?? null,
+    failureReason: swap?.failureReason ?? null,
+    depositFinalisedAt: swap?.depositFinalisedAt?.toISOString() ?? null,
+    completedAt: swap?.completedAt?.toISOString() ?? null,
+    providerStatus: swap?.providerStatus ?? null,
+  };
+};

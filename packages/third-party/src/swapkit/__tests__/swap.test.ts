@@ -9,13 +9,19 @@ vi.hoisted(() => {
 
 const prismaMock = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
-  thirdPartySwapRequest: { create: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
+  thirdPartySwapRequest: {
+    create: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    findUnique: vi.fn(),
+  },
 }));
 
 vi.mock('../../prisma.js', () => ({ default: prismaMock }));
 vi.mock('../../utils/exit.js', () => ({ handleExit: vi.fn() }));
 
 const SWAP_REQUEST_ID = '0199d0c4-6b1e-7a3c-9f0e-2a4b6c8d0e1f';
+const TX_HASH = `0x${'ab'.repeat(32)}`;
 
 const tokens = [
   { chain: 'ETH', ticker: 'ETH', identifier: 'ETH.ETH', decimals: 18 },
@@ -409,5 +415,119 @@ describe('POST /third-party/swapkit/swap', () => {
       expect(res.status).toBe(409);
       expect(res.body.error).toBe('swapStarted');
     });
+
+    it('rejects a swap request whose transaction was submitted', async () => {
+      const calls = mockSwapkit();
+      prismaMock.thirdPartySwapRequest.findUnique.mockResolvedValue({
+        provider: 'SWAPKIT',
+        srcTxHash: TX_HASH,
+        swap: null,
+      });
+
+      const res = await postSwap({ ...walletSwap, swapRequestId: SWAP_REQUEST_ID });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('swapStarted');
+      expect(swapBodies(calls)).toHaveLength(0);
+    });
+  });
+});
+
+describe('POST /third-party/swapkit/swap/:id/tx', () => {
+  const walletRequest = { provider: 'SWAPKIT', originType: 'WALLET', srcChain: 'Ethereum' };
+
+  const postTx = async (txHash: string, id = SWAP_REQUEST_ID) => {
+    vi.stubEnv('CHAINFLIP_NETWORK', 'mainnet');
+    const { app } = await import('../../server.js');
+    await app.ready();
+    return request(app.server)
+      .post(`/third-party/swapkit/swap/${id}/tx`)
+      .set('cf-connecting-ip', '9.9.9.9')
+      .send({ txHash });
+  };
+
+  beforeEach(() => {
+    vi.resetModules();
+    prismaMock.$queryRaw.mockResolvedValue([]);
+    prismaMock.thirdPartySwapRequest.findUnique.mockReset().mockResolvedValue(walletRequest);
+    prismaMock.thirdPartySwapRequest.updateMany.mockReset().mockResolvedValue({ count: 1 });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('stores the transaction hash unless another one is stored', async () => {
+    const res = await postTx(TX_HASH);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ swapRequestId: SWAP_REQUEST_ID, srcTxHash: TX_HASH });
+    expect(prismaMock.thirdPartySwapRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: SWAP_REQUEST_ID, OR: [{ srcTxHash: null }, { srcTxHash: TX_HASH }] },
+      data: { srcTxHash: TX_HASH },
+    });
+  });
+
+  it('accepts a solana signature', async () => {
+    prismaMock.thirdPartySwapRequest.findUnique.mockResolvedValue({
+      ...walletRequest,
+      srcChain: 'Solana',
+    });
+    const signature =
+      '5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW';
+
+    const res = await postTx(signature);
+
+    expect(res.status).toBe(200);
+  });
+
+  it('rejects a different hash than the one stored', async () => {
+    prismaMock.thirdPartySwapRequest.updateMany.mockResolvedValue({ count: 0 });
+
+    const res = await postTx(TX_HASH);
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('txAlreadySubmitted');
+  });
+
+  it.each([
+    ['a malformed hash', '0x1234'],
+    ['a hash for another chain', 'a'.repeat(64)],
+  ])('rejects %s', async (_, txHash) => {
+    const res = await postTx(txHash);
+
+    expect(res.status).toBe(400);
+    expect(prismaMock.thirdPartySwapRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects a deposit channel swap', async () => {
+    prismaMock.thirdPartySwapRequest.findUnique.mockResolvedValue({
+      ...walletRequest,
+      originType: 'DEPOSIT_CHANNEL',
+    });
+
+    const res = await postTx(TX_HASH);
+
+    expect(res.status).toBe(400);
+  });
+
+  it.each([
+    ['an unknown id', SWAP_REQUEST_ID, null],
+    ['a malformed id', '123', walletRequest],
+  ])('returns 404 for %s', async (_, id, swapRequest) => {
+    prismaMock.thirdPartySwapRequest.findUnique.mockResolvedValue(swapRequest);
+
+    const res = await postTx(TX_HASH, id);
+
+    expect(res.status).toBe(404);
+  });
+
+  it('is unavailable in maintenance mode', async () => {
+    vi.stubEnv('THIRD_PARTY_MAINTENANCE_MODE', 'true');
+
+    const res = await postTx(TX_HASH);
+
+    expect(res.status).toBe(503);
+    expect(prismaMock.thirdPartySwapRequest.updateMany).not.toHaveBeenCalled();
   });
 });

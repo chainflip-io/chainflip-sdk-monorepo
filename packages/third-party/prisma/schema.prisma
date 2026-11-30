@@ -82,6 +82,8 @@ model ThirdPartySwapRequest {
   affiliateFeeBps             Int
   depositChannelId            String?
   depositAddress              String?
+  // reported by the client after broadcasting a wallet swap, so unverified until swapkit tracks it
+  srcTxHash                   String?
   expiresAt                   DateTime           @db.Timestamptz(3)
   createdAt                   DateTime           @default(now()) @db.Timestamptz(3)
   swap                        ThirdPartySwap?
@@ -92,6 +94,7 @@ model ThirdPartySwapRequest {
   @@index([srcAddress])
   @@index([destAddress])
   @@index([refundAddress])
+  @@index([srcTxHash])
   @@index([expiresAt])
   @@map("ThirdPartySwapRequests")
   @@schema("third_party")

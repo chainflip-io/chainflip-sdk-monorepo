@@ -1,7 +1,8 @@
 import { FastifyPluginAsync } from 'fastify';
 import { toServiceError } from './api.js';
 import { getSwapkitQuote } from './quote.js';
-import { requestSwapkitSwap } from './swap.js';
+import { getSwapkitStatus } from './status.js';
+import { requestSwapkitSwap, submitSwapkitTx } from './swap.js';
 import { maintenanceMode } from '../middlewares/maintenanceMode.js';
 
 const router: FastifyPluginAsync = async (app) => {
@@ -15,8 +16,15 @@ const router: FastifyPluginAsync = async (app) => {
 
   app.post('/swap', { preHandler: maintenanceMode }, async (req) => requestSwapkitSwap(req.body));
 
-  // placeholder until the status integration lands
-  app.get('/status/:id', async () => 'ok');
+  app.post<{ Params: { id: string } }>(
+    '/swap/:id/tx',
+    { preHandler: maintenanceMode },
+    async (req) => submitSwapkitTx(req.params.id, req.body),
+  );
+
+  app.get<{ Params: { id: string } }>('/status/:id', async (req) =>
+    getSwapkitStatus(req.params.id),
+  );
 };
 
 export default router;

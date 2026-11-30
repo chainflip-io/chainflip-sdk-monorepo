@@ -42,15 +42,6 @@ describe('third-party server', () => {
   });
 
   describe('on mainnet', () => {
-    it('serves swap status', async () => {
-      const res = await request(await loadApp())
-        .get('/third-party/swapkit/status/123')
-        .set('cf-connecting-ip', CLIENT_IP);
-
-      expect(res.status).toBe(200);
-      expect(res.text).toBe('ok');
-    });
-
     it('returns 404 for unknown routes', async () => {
       const res = await request(await loadApp())
         .get('/third-party/unknown')
@@ -94,7 +85,7 @@ describe('third-party server', () => {
         );
       }
 
-      expect(responses.map((res) => res.status)).toEqual([200, 200, 200, 200, 200, 429]);
+      expect(responses.map((res) => res.status)).toEqual([404, 404, 404, 404, 404, 429]);
       expect(responses.at(-1)!.headers['retry-after']).toBe('60');
     });
 
@@ -138,7 +129,8 @@ describe('third-party server', () => {
           .get('/third-party/swapkit/status/123')
           .set('cf-connecting-ip', CLIENT_IP);
 
-        expect(res.status).toBe(200);
+        expect(res.status).toBe(404);
+        expect(res.body).toEqual({ message: 'swap request not found' });
       });
     });
   });

@@ -1,7 +1,11 @@
-import { assetConstants, type ChainflipAsset } from '@chainflip/utils/chainflip';
+import {
+  assetConstants,
+  type ChainflipAsset,
+  chainflipEvmChains,
+} from '@chainflip/utils/chainflip';
 import { z } from 'zod';
 import env from '../env.js';
-import prisma from '../prisma.js';
+import prisma, { type Chain } from '../prisma.js';
 import { SwapkitApiError, swapkitFetch, toServiceError } from './api.js';
 import {
   type QuoteParams,
@@ -150,13 +154,13 @@ const toBaseUnits = (amount: string, asset: ChainflipAsset) =>
 const assertRequestCanBeUpdated = async (swapRequestId: string) => {
   const existing = await prisma.thirdPartySwapRequest.findUnique({
     where: { id: swapRequestId },
-    select: { provider: true, swap: { select: { id: true } } },
+    select: { provider: true, srcTxHash: true, swap: { select: { id: true } } },
   });
   if (!existing || existing.provider !== 'SWAPKIT') {
     throw ServiceError.notFound('swap request not found');
   }
-  if (existing.swap) {
-    throw ServiceError.conflict('Funds for this swap have already arrived', 'swapStarted');
+  if (existing.swap || existing.srcTxHash) {
+    throw ServiceError.conflict('Funds for this swap have already been sent', 'swapStarted');
   }
 };
 
@@ -218,4 +222,47 @@ export const requestSwapkitSwap = async (body: unknown) => {
     tx: swap.tx ?? null,
     approvalTx: swap.approvalTx ?? null,
   };
+};
+
+const isValidTxHash = (chain: Chain, hash: string) =>
+  (chainflipEvmChains as readonly Chain[]).includes(chain)
+    ? /^0x[0-9a-f]{64}$/i.test(hash)
+    : chain === 'Solana' && /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(hash);
+
+const txRequestSchema = z.object({ txHash: z.string().trim() });
+
+export const submitSwapkitTx = async (swapRequestId: string, body: unknown) => {
+  const parsed = txRequestSchema.safeParse(body);
+  if (!parsed.success) throw ServiceError.badRequest(z.prettifyError(parsed.error));
+  const { txHash } = parsed.data;
+
+  const swapRequest = z.uuid().safeParse(swapRequestId).success
+    ? await prisma.thirdPartySwapRequest.findUnique({
+        where: { id: swapRequestId },
+        select: { provider: true, originType: true, srcChain: true },
+      })
+    : null;
+  if (!swapRequest || swapRequest.provider !== 'SWAPKIT') {
+    throw ServiceError.notFound('swap request not found');
+  }
+  if (swapRequest.originType !== 'WALLET') {
+    throw ServiceError.badRequest('only wallet swaps take a transaction hash');
+  }
+  if (!isValidTxHash(swapRequest.srcChain, txHash)) {
+    throw ServiceError.badRequest(`invalid ${swapRequest.srcChain} transaction hash`);
+  }
+
+  // matching on the stored hash keeps a concurrent submission of another hash from overwriting it
+  const { count } = await prisma.thirdPartySwapRequest.updateMany({
+    where: { id: swapRequestId, OR: [{ srcTxHash: null }, { srcTxHash: txHash }] },
+    data: { srcTxHash: txHash },
+  });
+  if (count === 0) {
+    throw ServiceError.conflict(
+      'A different transaction was already submitted for this swap',
+      'txAlreadySubmitted',
+    );
+  }
+
+  return { swapRequestId, srcTxHash: txHash };
 };
