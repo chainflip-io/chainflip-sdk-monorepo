@@ -41,6 +41,8 @@ const schema = z.object({
     .default('30')
     .transform(Number)
     .pipe(z.number().int().nonnegative()),
+  // polls swapkit for swap progress. run it on one replica, extra ones only duplicate the calls
+  THIRD_PARTY_START_SWAPKIT_TRACKER: optionalBoolean,
   THIRD_PARTY_RATE_LIMIT_PER_MINUTE: envVar.default('120').transform(Number),
 });
 
