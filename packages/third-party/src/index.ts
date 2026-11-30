@@ -1,21 +1,15 @@
-import { Server } from 'http';
 import env from './env.js';
 import logger from './logger.js';
 import prisma from './prisma.js';
-import server from './server.js';
+import { app } from './server.js';
 import { handleExit } from './utils/exit.js';
 
-server.listen(
-  env.THIRD_PARTY_APP_PORT,
-  // eslint-disable-next-line func-names
-  function (this: Server) {
-    logger.info(`third-party server listening on ${env.THIRD_PARTY_APP_PORT}`, {
-      address: this.address(),
-    });
+// fastify binds to localhost by default, which isn't reachable from outside the pod
+const address = await app.listen({ port: env.THIRD_PARTY_APP_PORT, host: '0.0.0.0' });
 
-    handleExit(async () => {
-      this.close();
-      await prisma.$disconnect();
-    });
-  },
-);
+logger.info(`third-party server listening on ${env.THIRD_PARTY_APP_PORT}`, { address });
+
+handleExit(async () => {
+  await app.close();
+  await prisma.$disconnect();
+});

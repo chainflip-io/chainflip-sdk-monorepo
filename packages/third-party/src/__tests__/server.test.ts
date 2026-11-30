@@ -17,7 +17,9 @@ const CLIENT_IP = '9.9.9.9';
 
 const loadApp = async (network = 'mainnet') => {
   vi.stubEnv('CHAINFLIP_NETWORK', network);
-  return (await import('../server.js')).app;
+  const { app } = await import('../server.js');
+  await app.ready();
+  return app.server;
 };
 
 describe('third-party server', () => {
@@ -41,9 +43,8 @@ describe('third-party server', () => {
 
   describe('on mainnet', () => {
     it.each([
-      ['post', '/third-party/quote'],
-      ['post', '/third-party/swap'],
-      ['get', '/third-party/status/123'],
+      ['post', '/third-party/swapkit/swap'],
+      ['get', '/third-party/swapkit/status/123'],
     ] as const)('%s %s returns ok', async (method, path) => {
       const res = await request(await loadApp())
         [method](path)
@@ -64,7 +65,7 @@ describe('third-party server', () => {
 
     it('blocks blacklisted IPs', async () => {
       const res = await request(await loadApp())
-        .post('/third-party/quote')
+        .post('/third-party/swapkit/swap')
         .set('cf-connecting-ip', '1.2.3.4');
 
       expect(res.status).toBe(429);
@@ -76,7 +77,9 @@ describe('third-party server', () => {
       prismaMock.$queryRaw.mockRejectedValue(new Error('connection lost'));
 
       await vi.advanceTimersByTimeAsync(60_000);
-      const res = await request(app).post('/third-party/quote').set('cf-connecting-ip', '1.2.3.4');
+      const res = await request(app)
+        .post('/third-party/swapkit/swap')
+        .set('cf-connecting-ip', '1.2.3.4');
 
       expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(2);
       expect(res.status).toBe(429);
@@ -85,26 +88,26 @@ describe('third-party server', () => {
     it('rate limits per IP', async () => {
       const app = await loadApp();
 
-      const statuses = [];
+      const responses = [];
       for (let i = 0; i < 6; i += 1) {
-        const res = await request(app)
-          .post('/third-party/quote')
-          .set('cf-connecting-ip', '5.6.7.8');
-        statuses.push(res.status);
+        responses.push(
+          await request(app).post('/third-party/swapkit/swap').set('cf-connecting-ip', '5.6.7.8'),
+        );
       }
 
-      expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+      expect(responses.map((res) => res.status)).toEqual([200, 200, 200, 200, 200, 429]);
+      expect(responses.at(-1)!.headers['retry-after']).toBe('60');
     });
 
     it('rejects requests without a client IP', async () => {
-      const res = await request(await loadApp()).post('/third-party/quote');
+      const res = await request(await loadApp()).post('/third-party/swapkit/swap');
 
       expect(res.status).toBe(400);
     });
 
     it('rejects malformed JSON', async () => {
       const res = await request(await loadApp())
-        .post('/third-party/quote')
+        .post('/third-party/swapkit/swap')
         .set('cf-connecting-ip', CLIENT_IP)
         .set('content-type', 'application/json')
         .send('{bad');
@@ -118,8 +121,8 @@ describe('third-party server', () => {
       });
 
       it.each([
-        ['post', '/third-party/quote'],
-        ['post', '/third-party/swap'],
+        ['post', '/third-party/swapkit/quote'],
+        ['post', '/third-party/swapkit/swap'],
       ] as const)('%s %s is unavailable', async (method, path) => {
         const res = await request(await loadApp())
           [method](path)
@@ -133,7 +136,7 @@ describe('third-party server', () => {
 
       it('keeps serving swap status', async () => {
         const res = await request(await loadApp())
-          .get('/third-party/status/123')
+          .get('/third-party/swapkit/status/123')
           .set('cf-connecting-ip', CLIENT_IP);
 
         expect(res.status).toBe(200);
@@ -143,9 +146,9 @@ describe('third-party server', () => {
 
   describe.each(['backspin', 'sisyphos', 'perseverance'])('on %s', (network) => {
     it.each([
-      ['post', '/third-party/quote'],
-      ['post', '/third-party/swap'],
-      ['get', '/third-party/status/123'],
+      ['post', '/third-party/swapkit/quote'],
+      ['post', '/third-party/swapkit/swap'],
+      ['get', '/third-party/swapkit/status/123'],
     ] as const)('%s %s is disabled', async (method, path) => {
       const res = await request(await loadApp(network))
         [method](path)

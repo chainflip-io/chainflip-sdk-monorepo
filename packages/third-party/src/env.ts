@@ -34,6 +34,13 @@ const schema = z.object({
   LOG_LEVEL: envVar.default('info'),
   // rejects new quotes and swaps while keeping status available for swaps already in flight
   THIRD_PARTY_MAINTENANCE_MODE: optionalBoolean,
+  THIRD_PARTY_SWAPKIT_API_URL: envVar.default('https://api.swapkit.dev'),
+  // empty = the swapkit routes respond 503
+  THIRD_PARTY_SWAPKIT_API_KEY: envVar.default(''),
+  THIRD_PARTY_SWAPKIT_AFFILIATE_FEE_BPS: envVar
+    .default('30')
+    .transform(Number)
+    .pipe(z.number().int().nonnegative()),
   THIRD_PARTY_RATE_LIMIT_PER_MINUTE: envVar.default('120').transform(Number),
 });
 
