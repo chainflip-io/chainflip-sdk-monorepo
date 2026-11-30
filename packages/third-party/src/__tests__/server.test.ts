@@ -42,12 +42,9 @@ describe('third-party server', () => {
   });
 
   describe('on mainnet', () => {
-    it.each([
-      ['post', '/third-party/swapkit/swap'],
-      ['get', '/third-party/swapkit/status/123'],
-    ] as const)('%s %s returns ok', async (method, path) => {
+    it('serves swap status', async () => {
       const res = await request(await loadApp())
-        [method](path)
+        .get('/third-party/swapkit/status/123')
         .set('cf-connecting-ip', CLIENT_IP);
 
       expect(res.status).toBe(200);
@@ -91,7 +88,9 @@ describe('third-party server', () => {
       const responses = [];
       for (let i = 0; i < 6; i += 1) {
         responses.push(
-          await request(app).post('/third-party/swapkit/swap').set('cf-connecting-ip', '5.6.7.8'),
+          await request(app)
+            .get('/third-party/swapkit/status/123')
+            .set('cf-connecting-ip', '5.6.7.8'),
         );
       }
 

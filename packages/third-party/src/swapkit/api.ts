@@ -35,10 +35,15 @@ export const swapkitFetch = async <T>(path: string, body?: unknown): Promise<T> 
   }
 
   if (!response.ok) {
-    const json = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
+    const json = (await response.json().catch(() => ({}))) as {
+      errorCode?: string;
+      error?: string;
+      message?: string;
+    };
+    // the live api sends `error`, the v3 docs name it `errorCode`
     throw new SwapkitApiError(
       response.status,
-      json.error,
+      json.errorCode ?? json.error,
       json.message ?? json.error ?? `SwapKit request to ${path} failed`,
     );
   }

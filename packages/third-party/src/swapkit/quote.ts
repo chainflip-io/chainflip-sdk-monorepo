@@ -30,41 +30,53 @@ type SwapkitQuoteRoute = {
   estimatedTime?: { total?: number };
 };
 
-const quoteRequestSchema = z
-  .object({
-    srcChain: z.enum(chainflipChains),
-    srcAsset: z.enum(assetSymbols),
-    destChain: z.enum(chainflipChains),
-    destAsset: z.enum(assetSymbols),
-    amount: z
-      .string()
-      .regex(/^[0-9]+$/, 'amount must be an integer in base units')
-      .transform(BigInt)
-      .refine((amount) => amount > 0n, 'amount must be greater than 0'),
-    slippageTolerancePercent: z.number().positive().max(100).optional(),
-  })
-  .transform((args, ctx) => {
-    const srcAsset = getInternalAsset({ chain: args.srcChain, asset: args.srcAsset }, false);
-    const destAsset = getInternalAsset({ chain: args.destChain, asset: args.destAsset }, false);
-    if (!srcAsset || !destAsset) {
-      ctx.addIssue({ code: 'custom', message: 'invalid asset and chain combination' });
-      return z.NEVER;
-    }
-    return {
-      srcAsset,
-      destAsset,
-      amount: args.amount,
-      slippageTolerancePercent: args.slippageTolerancePercent,
-    };
-  });
+export const quoteParamsSchema = z.object({
+  srcChain: z.enum(chainflipChains),
+  srcAsset: z.enum(assetSymbols),
+  destChain: z.enum(chainflipChains),
+  destAsset: z.enum(assetSymbols),
+  amount: z
+    .string()
+    .regex(/^[0-9]+$/, 'amount must be an integer in base units')
+    .transform(BigInt)
+    .refine((amount) => amount > 0n, 'amount must be greater than 0'),
+  slippageTolerancePercent: z.number().positive().max(100).optional(),
+});
+
+export type QuoteParams = {
+  srcAsset: ChainflipAsset;
+  destAsset: ChainflipAsset;
+  amount: bigint;
+  slippageTolerancePercent: number | undefined;
+};
+
+export const toQuoteParams = (
+  args: z.output<typeof quoteParamsSchema>,
+  ctx: z.RefinementCtx,
+): QuoteParams => {
+  const srcAsset = getInternalAsset({ chain: args.srcChain, asset: args.srcAsset }, false);
+  const destAsset = getInternalAsset({ chain: args.destChain, asset: args.destAsset }, false);
+  if (!srcAsset || !destAsset) {
+    ctx.addIssue({ code: 'custom', message: 'invalid asset and chain combination' });
+    return z.NEVER;
+  }
+  return {
+    srcAsset,
+    destAsset,
+    amount: args.amount,
+    slippageTolerancePercent: args.slippageTolerancePercent,
+  };
+};
+
+const quoteRequestSchema = quoteParamsSchema.transform(toQuoteParams);
 
 export type SwapkitQuoteRequest = z.input<typeof quoteRequestSchema>;
 
 // there is no wallet integration for these chains, so the user pays a deposit address
-const usesDepositChannel = (chain: ChainflipChain) =>
+export const usesDepositChannel = (chain: ChainflipChain) =>
   !(chainflipEvmChains as readonly ChainflipChain[]).includes(chain) && chain !== 'Solana';
 
-const toAssetAndChain = (asset: ChainflipAsset) => ({
+export const toAssetAndChain = (asset: ChainflipAsset) => ({
   chain: assetConstants[asset].chain,
   asset: assetConstants[asset].symbol,
 });
@@ -113,11 +125,12 @@ const buildRoute = (
   };
 };
 
-export const getSwapkitQuote = async (body: unknown) => {
-  const parsed = quoteRequestSchema.safeParse(body);
-  if (!parsed.success) throw ServiceError.badRequest(z.prettifyError(parsed.error));
-  const { srcAsset, destAsset, amount, slippageTolerancePercent } = parsed.data;
-
+export const quoteSwapkit = async ({
+  srcAsset,
+  destAsset,
+  amount,
+  slippageTolerancePercent,
+}: QuoteParams) => {
   const [{ identifiers, assetsByIdentifier }, providers] = await Promise.all([
     getSwapkitAssets(),
     getSwapkitProviders(),
@@ -157,4 +170,10 @@ export const getSwapkitQuote = async (body: unknown) => {
       ),
     ),
   };
+};
+
+export const getSwapkitQuote = async (body: unknown) => {
+  const parsed = quoteRequestSchema.safeParse(body);
+  if (!parsed.success) throw ServiceError.badRequest(z.prettifyError(parsed.error));
+  return quoteSwapkit(parsed.data);
 };

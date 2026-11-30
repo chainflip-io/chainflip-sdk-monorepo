@@ -1,0 +1,413 @@
+import request from 'supertest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.hoisted(() => {
+  process.env.THIRD_PARTY_DATABASE_URL =
+    'postgresql://postgres:postgres@localhost:5432/swap?schema=third_party';
+  process.env.NODE_ENV = 'test';
+});
+
+const prismaMock = vi.hoisted(() => ({
+  $queryRaw: vi.fn(),
+  thirdPartySwapRequest: { create: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
+}));
+
+vi.mock('../../prisma.js', () => ({ default: prismaMock }));
+vi.mock('../../utils/exit.js', () => ({ handleExit: vi.fn() }));
+
+const SWAP_REQUEST_ID = '0199d0c4-6b1e-7a3c-9f0e-2a4b6c8d0e1f';
+
+const tokens = [
+  { chain: 'ETH', ticker: 'ETH', identifier: 'ETH.ETH', decimals: 18 },
+  { chain: 'BTC', ticker: 'BTC', identifier: 'BTC.BTC', decimals: 8 },
+  {
+    chain: 'TRON',
+    ticker: 'USDT',
+    identifier: 'TRON.USDT-TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+    decimals: 6,
+  },
+];
+
+const evmTx = { to: '0xrouter', from: '0xsender', value: '0', data: '0xdata' };
+
+const swapResponse = {
+  routeId: 'route-1',
+  providers: ['NEAR'],
+  sellAmount: '1.5',
+  expectedBuyAmount: '0.05',
+  expectedBuyAmountMaxSlippage: '0.0495',
+  txType: 'EVM',
+  tx: evmTx,
+};
+
+const nearChannel = {
+  inboundAddress: 'bc1qdeposit',
+  meta: { providerDepositChannelId: 'near-channel-1', depositChannelExpiration: 1_800_000_000 },
+};
+
+const depositSwapResponse = {
+  routeId: 'route-1',
+  providers: ['NEAR'],
+  sellAmount: '0.1',
+  expectedBuyAmount: '2.9',
+  expectedBuyAmountMaxSlippage: '2.85',
+  txHint: 'simpleTransfer',
+  ...nearChannel,
+};
+
+type MockResponse = { status?: number; body: unknown };
+
+const mockSwapkit = ({
+  swap = () => ({ body: swapResponse }),
+  quoteRoutes = [{ ...swapResponse, routeId: 'route-2', fees: [] }],
+}: { swap?: () => MockResponse; quoteRoutes?: object[] } = {}) => {
+  const calls: { path: string; body: Record<string, unknown> | undefined }[] = [];
+  const respond = ({ status = 200, body }: MockResponse) =>
+    new Response(JSON.stringify(body), { status });
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      calls.push({ path, body: init?.body ? JSON.parse(init.body as string) : undefined });
+      if (path === '/tokens') return respond({ body: { tokens } });
+      if (path === '/providers') return respond({ body: [] });
+      if (path === '/v3/quote') return respond({ body: { routes: quoteRoutes } });
+      if (path === '/v3/swap') return respond(swap());
+      return respond({ status: 404, body: {} });
+    }),
+  );
+
+  return calls;
+};
+
+const swapBodies = (calls: ReturnType<typeof mockSwapkit>) =>
+  calls.filter((c) => c.path === '/v3/swap').map((c) => c.body);
+
+const walletSwap = {
+  srcChain: 'Ethereum',
+  srcAsset: 'ETH',
+  destChain: 'Bitcoin',
+  destAsset: 'BTC',
+  amount: '1500000000000000000',
+  slippageTolerancePercent: 1,
+  routeId: 'route-1',
+  providers: ['NEAR'],
+  sourceAddress: '0xsender',
+  destAddress: 'bc1qdest',
+};
+
+const depositSwap = {
+  srcChain: 'Bitcoin',
+  srcAsset: 'BTC',
+  destChain: 'Ethereum',
+  destAsset: 'ETH',
+  amount: '10000000',
+  routeId: 'route-1',
+  providers: ['NEAR'],
+  destAddress: '0xdest',
+  refundAddress: 'bc1qrefund',
+};
+
+const postSwap = async (body: object) => {
+  vi.stubEnv('CHAINFLIP_NETWORK', 'mainnet');
+  const { app } = await import('../../server.js');
+  await app.ready();
+  return request(app.server)
+    .post('/third-party/swapkit/swap')
+    .set('cf-connecting-ip', '9.9.9.9')
+    .send(body);
+};
+
+describe('POST /third-party/swapkit/swap', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubEnv('THIRD_PARTY_SWAPKIT_API_KEY', 'test-key');
+    prismaMock.$queryRaw.mockResolvedValue([]);
+    prismaMock.thirdPartySwapRequest.create.mockReset().mockResolvedValue({ id: SWAP_REQUEST_ID });
+    prismaMock.thirdPartySwapRequest.update.mockReset().mockResolvedValue({ id: SWAP_REQUEST_ID });
+    prismaMock.thirdPartySwapRequest.findUnique.mockReset();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  describe('from a wallet', () => {
+    it('requests a strict swap with the refund address defaulting to the sender', async () => {
+      const calls = mockSwapkit();
+
+      await postSwap(walletSwap);
+
+      expect(swapBodies(calls)).toEqual([
+        {
+          routeId: 'route-1',
+          sourceAddress: '0xsender',
+          destinationAddress: 'bc1qdest',
+          refundAddress: '0xsender',
+          slippageSetting: 'STRICT',
+        },
+      ]);
+    });
+
+    it('stores the swap request with amounts in base units', async () => {
+      mockSwapkit();
+
+      await postSwap(walletSwap);
+
+      expect(prismaMock.thirdPartySwapRequest.create).toHaveBeenCalledWith({
+        data: {
+          provider: 'SWAPKIT',
+          originType: 'WALLET',
+          routeId: 'route-1',
+          routeProviders: ['NEAR'],
+          srcChain: 'Ethereum',
+          srcAsset: 'ETH',
+          srcAddress: '0xsender',
+          destChain: 'Bitcoin',
+          destAsset: 'BTC',
+          destAddress: 'bc1qdest',
+          refundAddress: '0xsender',
+          expectedSwapInputAmount: '1500000000000000000',
+          expectedSwapOutputAmount: '5000000',
+          expectedMinSwapOutputAmount: '4950000',
+          slippageTolerancePercent: 1,
+          affiliateFeeBps: 30,
+          depositChannelId: null,
+          depositAddress: null,
+          expiresAt: expect.any(Date),
+        },
+      });
+    });
+
+    it('returns the transaction to sign', async () => {
+      mockSwapkit({ swap: () => ({ body: { ...swapResponse, approvalTx: evmTx } }) });
+
+      const res = await postSwap(walletSwap);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        swapRequestId: SWAP_REQUEST_ID,
+        routeId: 'route-1',
+        providers: ['NEAR'],
+        originType: 'WALLET',
+        srcAsset: { chain: 'Ethereum', asset: 'ETH' },
+        destAsset: { chain: 'Bitcoin', asset: 'BTC' },
+        expectedSwapInputAmount: '1500000000000000000',
+        expectedSwapOutputAmount: '5000000',
+        expectedMinSwapOutputAmount: '4950000',
+        depositAddress: null,
+        depositChannelId: null,
+        depositChannelExpiresAt: null,
+        txType: 'EVM',
+        tx: evmTx,
+        approvalTx: evmTx,
+      });
+    });
+
+    it('stores the provider channel the transaction pays into', async () => {
+      mockSwapkit({
+        swap: () => ({
+          body: {
+            ...swapResponse,
+            inboundAddress: '0xneardeposit',
+            meta: {
+              providerDepositChannelId: 'near-channel-1',
+              depositChannelExpiration: 1_800_000_000,
+            },
+          },
+        }),
+      });
+
+      const res = await postSwap(walletSwap);
+
+      expect(res.body).toMatchObject({
+        depositAddress: '0xneardeposit',
+        depositChannelId: 'near-channel-1',
+        depositChannelExpiresAt: '2027-01-15T08:00:00.000Z',
+      });
+      expect(prismaMock.thirdPartySwapRequest.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          originType: 'WALLET',
+          depositAddress: '0xneardeposit',
+          depositChannelId: 'near-channel-1',
+        }),
+      });
+    });
+
+    it('does not store a shared provider vault as a deposit address', async () => {
+      mockSwapkit({ swap: () => ({ body: { ...swapResponse, inboundAddress: '0xvault' } }) });
+
+      const res = await postSwap(walletSwap);
+
+      expect(res.body.depositAddress).toBeNull();
+    });
+
+    it('rejects a request without a source address', async () => {
+      const calls = mockSwapkit();
+
+      const res = await postSwap({ ...walletSwap, sourceAddress: undefined });
+
+      expect(res.status).toBe(400);
+      expect(swapBodies(calls)).toHaveLength(0);
+    });
+  });
+
+  describe('to a deposit channel', () => {
+    it('requests the channel without a built transaction, sent from the refund address', async () => {
+      const calls = mockSwapkit({ swap: () => ({ body: depositSwapResponse }) });
+
+      await postSwap(depositSwap);
+
+      expect(swapBodies(calls)).toEqual([
+        {
+          routeId: 'route-1',
+          sourceAddress: 'bc1qrefund',
+          destinationAddress: '0xdest',
+          refundAddress: 'bc1qrefund',
+          disableBuildTx: true,
+          slippageSetting: 'STRICT',
+        },
+      ]);
+    });
+
+    it('returns and stores the deposit channel', async () => {
+      mockSwapkit({ swap: () => ({ body: depositSwapResponse }) });
+
+      const res = await postSwap(depositSwap);
+
+      expect(res.body).toMatchObject({
+        originType: 'DEPOSIT_CHANNEL',
+        depositAddress: 'bc1qdeposit',
+        depositChannelId: 'near-channel-1',
+        depositChannelExpiresAt: '2027-01-15T08:00:00.000Z',
+        expectedSwapInputAmount: '10000000',
+        tx: null,
+      });
+      expect(prismaMock.thirdPartySwapRequest.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          originType: 'DEPOSIT_CHANNEL',
+          srcAddress: null,
+          depositAddress: 'bc1qdeposit',
+          depositChannelId: 'near-channel-1',
+          expiresAt: new Date('2027-01-15T08:00:00.000Z'),
+        }),
+      });
+    });
+
+    it('rejects a request without a refund address', async () => {
+      mockSwapkit();
+
+      const res = await postSwap({ ...depositSwap, refundAddress: undefined });
+
+      expect(res.status).toBe(400);
+    });
+
+    it('rejects a route that needs a memo', async () => {
+      mockSwapkit({ swap: () => ({ body: { ...depositSwapResponse, memo: '=:ETH.ETH:0xdest' } }) });
+
+      const res = await postSwap(depositSwap);
+
+      expect(res.status).toBe(503);
+      expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not enforce a strict floor for tron payouts', async () => {
+    const calls = mockSwapkit();
+
+    await postSwap({ ...walletSwap, destChain: 'Tron', destAsset: 'USDT', destAddress: 'TDest' });
+
+    expect(swapBodies(calls)[0]).not.toHaveProperty('slippageSetting');
+  });
+
+  describe('when the quoted route has expired', () => {
+    const expiredThenOk = () => {
+      let attempts = 0;
+      return () => {
+        attempts += 1;
+        return attempts === 1
+          ? { status: 404, body: { error: 'swapRouteNotFound', message: 'not found' } }
+          : { body: { ...swapResponse, routeId: 'route-2' } };
+      };
+    };
+
+    it('requotes and retries with a route from the same providers', async () => {
+      const calls = mockSwapkit({ swap: expiredThenOk() });
+
+      const res = await postSwap(walletSwap);
+
+      expect(res.status).toBe(200);
+      expect(swapBodies(calls).map((body) => body?.routeId)).toEqual(['route-1', 'route-2']);
+      expect(res.body.routeId).toBe('route-2');
+    });
+
+    it('fails when no route from the same providers is available', async () => {
+      const calls = mockSwapkit({
+        swap: expiredThenOk(),
+        quoteRoutes: [{ ...swapResponse, routeId: 'route-2', providers: ['THORCHAIN'], fees: [] }],
+      });
+
+      const res = await postSwap(walletSwap);
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('routeUnavailable');
+      expect(swapBodies(calls)).toHaveLength(1);
+    });
+  });
+
+  it.each(['outputBelowPublishedFloor', 'outputAmountDeviationTooHigh'])(
+    'reports %s as a price move',
+    async (error) => {
+      mockSwapkit({ swap: () => ({ status: 409, body: { error, message: 'moved' } }) });
+
+      const res = await postSwap(walletSwap);
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('priceMoved');
+    },
+  );
+
+  describe('re-requesting a swap', () => {
+    it('updates the existing swap request', async () => {
+      mockSwapkit();
+      prismaMock.thirdPartySwapRequest.findUnique.mockResolvedValue({
+        provider: 'SWAPKIT',
+        swap: null,
+      });
+
+      const res = await postSwap({ ...walletSwap, swapRequestId: SWAP_REQUEST_ID });
+
+      expect(res.status).toBe(200);
+      expect(prismaMock.thirdPartySwapRequest.update).toHaveBeenCalledWith({
+        where: { id: SWAP_REQUEST_ID },
+        data: expect.objectContaining({ routeId: 'route-1' }),
+      });
+      expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown swap request', async () => {
+      const calls = mockSwapkit();
+      prismaMock.thirdPartySwapRequest.findUnique.mockResolvedValue(null);
+
+      const res = await postSwap({ ...walletSwap, swapRequestId: SWAP_REQUEST_ID });
+
+      expect(res.status).toBe(404);
+      expect(swapBodies(calls)).toHaveLength(0);
+    });
+
+    it('rejects a swap request whose funds have arrived', async () => {
+      mockSwapkit();
+      prismaMock.thirdPartySwapRequest.findUnique.mockResolvedValue({
+        provider: 'SWAPKIT',
+        swap: { id: 1n },
+      });
+
+      const res = await postSwap({ ...walletSwap, swapRequestId: SWAP_REQUEST_ID });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('swapStarted');
+    });
+  });
+});
