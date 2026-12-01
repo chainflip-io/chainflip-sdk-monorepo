@@ -209,7 +209,10 @@ const buildSwapData = async (request: TrackedRequest, tracked: SwapkitTrackRespo
     const { identifiers } = await getSwapkitAssets();
     const sellAsset = identifiers.get(srcAsset)?.toLowerCase();
     // swapkit has no refund field, a refund is the leg that pays the sell asset back out
-    refundLeg = tracked.legs?.slice(1).findLast((leg) => leg.toAsset?.toLowerCase() === sellAsset);
+    const leg = tracked.legs?.slice(1).findLast((l) => l.toAsset?.toLowerCase() === sellAsset);
+    // a leg carries an estimated amount until it has been paid, and storing a refund amount ends
+    // tracking, so only a paid leg counts
+    if (leg?.status === 'completed' && realHash(leg.hash)) refundLeg = leg;
   }
 
   return {

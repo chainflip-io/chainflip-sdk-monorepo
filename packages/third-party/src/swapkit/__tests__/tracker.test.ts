@@ -328,6 +328,26 @@ describe(`trackSwapkitSwaps`, () => {
     });
   });
 
+  it.each([
+    ['pending', { status: 'pending', hash: 'refund-hash' }],
+    ['not started', { status: 'not_started', hash: PLACEHOLDER_HASH }],
+  ])('leaves the refund amount unset while the refund leg is %s', async (_, refundLeg) => {
+    mockTrack({
+      body: {
+        status: 'refunded',
+        hash: DEPOSIT_HASH,
+        legs: [
+          { status: 'completed', hash: DEPOSIT_HASH, toAsset: 'BTC.BTC', toAmount: '0.1' },
+          { ...refundLeg, toAsset: 'BTC.BTC', toAmount: '0.0999' },
+        ],
+      },
+    });
+
+    await runTracker(depositRequest);
+
+    expect(upsertedSwap().update).toMatchObject({ status: 'REFUNDED', refundAmount: null });
+  });
+
   it('records a partial refund without reading its slippage', async () => {
     mockTrack({
       body: {
@@ -339,7 +359,7 @@ describe(`trackSwapkitSwaps`, () => {
         legs: [
           { hash: DEPOSIT_HASH },
           { hash: 'payout-hash', toAsset: 'ETH.ETH', toAmount: '1.2' },
-          { hash: 'refund-hash', toAsset: 'BTC.BTC', toAmount: '0.05' },
+          { status: 'completed', hash: 'refund-hash', toAsset: 'BTC.BTC', toAmount: '0.05' },
         ],
       },
     });
