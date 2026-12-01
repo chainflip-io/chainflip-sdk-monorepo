@@ -75,7 +75,9 @@ export const getSwapkitAssets = cached(async (): Promise<SwapkitAssets> => {
 
 type SwapkitProviderListing = { provider: string; displayName?: string; logoURI?: string };
 
-const loadProviders = cached(async () => {
+const PROVIDERS_RETRY_MS = 60_000;
+
+const loadProviders = async () => {
   const providers = await swapkitFetch<SwapkitProviderListing[]>('/providers');
   return new Map<string, SwapkitProvider>(
     providers.map((p) => [
@@ -83,14 +85,45 @@ const loadProviders = cached(async () => {
       { id: p.provider, name: p.displayName ?? p.provider, logoUrl: p.logoURI },
     ]),
   );
-});
+};
 
-// names and logos are cosmetic, so a failed lookup falls back to the raw provider ids
+let providers = new Map<string, SwapkitProvider>();
+let providersExpireAt: number | undefined;
+let providersRefresh: Promise<void> | undefined;
+
+const refreshProviders = () => {
+  providersRefresh ??= loadProviders()
+    .then((loaded) => {
+      providers = loaded;
+      providersExpireAt = Date.now() + CACHE_TTL_MS;
+    })
+    .catch((error) => {
+      logger.warn('failed to load swapkit providers', { error: inspectError(error) });
+      providersExpireAt = Date.now() + PROVIDERS_RETRY_MS;
+    })
+    .finally(() => {
+      providersRefresh = undefined;
+    });
+  return providersRefresh;
+};
+
+// names and logos are cosmetic, so only the first lookup waits on swapkit. later ones are served
+// the last good map (or raw provider ids) while a refresh runs in the background
 export const getSwapkitProviders = async () => {
-  try {
-    return await loadProviders();
-  } catch (error) {
-    logger.warn('failed to load swapkit providers', { error: inspectError(error) });
-    return new Map<string, SwapkitProvider>();
+  if (providersExpireAt === undefined) {
+    await refreshProviders();
+  } else if (providersExpireAt < Date.now()) {
+    refreshProviders();
   }
+  return providers;
+};
+
+export const getSupportedAssets = async () => {
+  const { identifiers } = await getSwapkitAssets();
+  return {
+    assets: [...identifiers.keys()].map((asset) => ({
+      chain: assetConstants[asset].chain,
+      asset: assetConstants[asset].symbol,
+    })),
+  };
 };

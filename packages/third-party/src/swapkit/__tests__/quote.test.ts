@@ -1,3 +1,4 @@
+import { deferredPromise } from '@chainflip/utils/async';
 import request from 'supertest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -43,9 +44,23 @@ const quoteRoute = {
   estimatedTime: { total: 660 },
 };
 
+const NATIVE_TOKEN_ADDRESS = '0x0000000000000000000000000000000000000000';
+
+const tokenPrices = {
+  data: {
+    tokenPrices: [
+      { chainId: 'btc', address: NATIVE_TOKEN_ADDRESS, usdPrice: 50000 },
+      { chainId: 'evm-1', address: NATIVE_TOKEN_ADDRESS, usdPrice: 2000 },
+    ],
+  },
+};
+
 type MockResponse = { status?: number; body: unknown };
 
-const mockSwapkit = (quote: () => MockResponse = () => ({ body: { routes: [quoteRoute] } })) => {
+const mockSwapkit = (
+  quote: () => MockResponse = () => ({ body: { routes: [quoteRoute] } }),
+  prices: MockResponse = { body: tokenPrices },
+) => {
   const calls: { path: string; body: Record<string, unknown> | undefined }[] = [];
   const respond = ({ status = 200, body }: MockResponse) =>
     new Response(JSON.stringify(body), { status });
@@ -60,6 +75,7 @@ const mockSwapkit = (quote: () => MockResponse = () => ({ body: { routes: [quote
         return respond({ body: [{ provider: 'NEAR', displayName: 'NEAR Intents' }] });
       }
       if (path === '/v3/quote') return respond(quote());
+      if (path === '/graphql') return respond(prices);
       return respond({ status: 404, body: {} });
     }),
   );
@@ -97,6 +113,41 @@ describe('POST /third-party/swapkit/quote', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const overrideProviders = (respond: () => Promise<Response>) => {
+    const fetchMock = vi.mocked(fetch);
+    const respondToOthers = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url, init) =>
+      new URL(url as string).pathname === '/providers' ? respond() : respondToOthers(url, init),
+    );
+    return () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/providers')).length;
+  };
+
+  it('falls back to provider ids without asking swapkit again after a failed lookup', async () => {
+    mockSwapkit();
+    const providerLookups = overrideProviders(async () => new Response('{}', { status: 503 }));
+
+    const first = await postQuote(ethToBtc);
+    const second = await postQuote(ethToBtc);
+
+    expect(first.body.routes[0].providers).toEqual([{ id: 'NEAR', name: 'NEAR' }]);
+    expect(second.body.routes[0].providers).toEqual([{ id: 'NEAR', name: 'NEAR' }]);
+    expect(providerLookups()).toBe(1);
+  });
+
+  it('serves expired provider names while a refresh hangs', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    mockSwapkit();
+    await postQuote(ethToBtc);
+    const providerLookups = overrideProviders(() => deferredPromise<Response>().promise);
+    vi.setSystemTime(Date.now() + 31 * 60_000);
+
+    const res = await postQuote(ethToBtc);
+
+    expect(res.body.routes[0].providers).toEqual([{ id: 'NEAR', name: 'NEAR Intents' }]);
+    expect(providerLookups()).toBe(2);
   });
 
   it('quotes with swapkit identifiers, whole-unit amounts and our affiliate fee', async () => {
@@ -133,12 +184,28 @@ describe('POST /third-party/swapkit/quote', () => {
           slippageTolerancePercent: null,
           estimatedDurationSeconds: 660,
           fees: [
-            { type: 'inbound', chain: 'Ethereum', asset: 'ETH', amount: '1000000000000000' },
-            { type: 'liquidity', chain: 'Bitcoin', asset: 'BTC', amount: '2000' },
+            { type: 'inbound', asset: 'ETH.ETH', amountWholeUnits: '0.001', amountUsd: 2 },
+            { type: 'liquidity', asset: 'btc.btc', amountWholeUnits: '0.00002', amountUsd: 1 },
+            { type: 'outbound', asset: 'THOR.RUNE', amountWholeUnits: '3', amountUsd: null },
           ],
         },
       ],
     });
+  });
+
+  it('leaves fees unvalued when chainflip prices are unavailable', async () => {
+    const calls = mockSwapkit(undefined, { status: 503, body: {} });
+
+    await postQuote(ethToBtc);
+    const res = await postQuote(ethToBtc);
+
+    expect(res.status).toBe(200);
+    expect(res.body.routes[0].fees.map((fee: { amountUsd: number }) => fee.amountUsd)).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    expect(calls.filter((c) => c.path === '/graphql')).toHaveLength(1);
   });
 
   it('quotes bitcoin sells as a flexible plain transfer to a deposit channel', async () => {
@@ -233,5 +300,52 @@ describe('POST /third-party/swapkit/quote', () => {
 
     expect(res.status).toBe(503);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('GET /third-party/swapkit/assets', () => {
+  const getAssets = async () => {
+    vi.stubEnv('CHAINFLIP_NETWORK', 'mainnet');
+    const { app } = await import('../../server.js');
+    await app.ready();
+    return request(app.server)
+      .get('/third-party/swapkit/assets')
+      .set('cf-connecting-ip', '9.9.9.9');
+  };
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubEnv('THIRD_PARTY_SWAPKIT_API_KEY', 'test-key');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('lists the chainflip assets swapkit supports', async () => {
+    mockSwapkit();
+
+    const res = await getAssets();
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      assets: [
+        { chain: 'Ethereum', asset: 'ETH' },
+        { chain: 'Ethereum', asset: 'USDC' },
+        { chain: 'Bitcoin', asset: 'BTC' },
+        { chain: 'Tron', asset: 'USDT' },
+        { chain: 'Solana', asset: 'SOL' },
+      ],
+    });
+  });
+
+  it('returns 503 without an api key', async () => {
+    vi.stubEnv('THIRD_PARTY_SWAPKIT_API_KEY', '');
+    mockSwapkit();
+
+    const res = await getAssets();
+
+    expect(res.status).toBe(503);
   });
 });

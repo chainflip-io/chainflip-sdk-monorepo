@@ -66,6 +66,26 @@ const mockTrack = (...responses: MockResponse[]) => {
     vi.fn(async (url: string, init?: RequestInit) => {
       const path = new URL(url).pathname;
       if (path === '/tokens') return respond({ body: { tokens } });
+      if (path === '/graphql') {
+        return respond({
+          body: {
+            data: {
+              tokenPrices: [
+                {
+                  chainId: 'btc',
+                  address: '0x0000000000000000000000000000000000000000',
+                  usdPrice: 50000,
+                },
+                {
+                  chainId: 'evm-1',
+                  address: '0x0000000000000000000000000000000000000000',
+                  usdPrice: 2000,
+                },
+              ],
+            },
+          },
+        });
+      }
       trackBodies.push(JSON.parse(init!.body as string));
       return respond(responses.shift() ?? { status: 404, body: {} });
     }),
@@ -102,12 +122,14 @@ describe(`trackSwapkitSwaps`, () => {
     const tracked = {
       status: 'completed',
       hash: SRC_TX_HASH,
+      fromAsset: 'ETH.ETH',
       fromAmount: '1.5',
+      toAsset: 'BTC.BTC',
       toAmount: '0.0501',
       finalisedAt: 1_796_300_000,
       realizedSlippageBps: 25,
       legs: [{ status: 'completed', hash: SRC_TX_HASH, finalisedAt: 1_796_299_000 }],
-      meta: { fees: [{ type: 'affiliate', amountBps: 30 }] },
+      meta: { fees: [{ type: 'affiliate', amount: '0.004', amountBps: 30, asset: 'ETH.ETH' }] },
     };
     const trackBodies = mockTrack({ body: tracked });
 
@@ -132,7 +154,87 @@ describe(`trackSwapkitSwaps`, () => {
         providerStatus: tracked,
         depositFinalisedAt: new Date(1_796_299_000_000),
         completedAt: new Date(1_796_300_000_000),
+        fees: {
+          deleteMany: {},
+          create: [
+            {
+              type: 'AFFILIATE',
+              asset: 'ETH.ETH',
+              amountWholeUnits: '0.004',
+              amountUsd: 8,
+              amountBps: 30,
+              protocol: null,
+            },
+          ],
+        },
       },
+    });
+  });
+
+  describe('settled fees', () => {
+    const trackedWithFees = (fees: object[]) => ({
+      status: 'completed',
+      hash: SRC_TX_HASH,
+      meta: { fees },
+    });
+
+    it('values fees at chainflip prices, and leaves unvalued an asset chainflip does not price', async () => {
+      mockTrack({
+        body: trackedWithFees([
+          { type: 'affiliate', amount: '0.004', amountBps: 30, asset: 'ETH.ETH', protocol: 'NEAR' },
+          { type: 'outbound', amount: '0.00002', asset: 'BTC.BTC', protocol: 'NEAR' },
+          { type: 'liquidity', amount: '0.14', asset: 'THOR.RUNE', protocol: 'THORCHAIN' },
+          { type: 'tax', amount: '0.001', asset: 'ETH.ETH' },
+        ]),
+      });
+
+      await runTracker(walletRequest);
+
+      expect(upsertedSwap().create.fees).toEqual({
+        create: [
+          {
+            type: 'AFFILIATE',
+            asset: 'ETH.ETH',
+            amountWholeUnits: '0.004',
+            amountUsd: 8,
+            amountBps: 30,
+            protocol: 'NEAR',
+          },
+          {
+            type: 'EGRESS',
+            asset: 'BTC.BTC',
+            amountWholeUnits: '0.00002',
+            amountUsd: 1,
+            amountBps: null,
+            protocol: 'NEAR',
+          },
+          {
+            type: 'LIQUIDITY',
+            asset: 'THOR.RUNE',
+            amountWholeUnits: '0.14',
+            amountUsd: null,
+            amountBps: null,
+            protocol: 'THORCHAIN',
+          },
+          {
+            type: 'OTHER',
+            asset: 'ETH.ETH',
+            amountWholeUnits: '0.001',
+            amountUsd: 2,
+            amountBps: null,
+            protocol: null,
+          },
+        ],
+      });
+    });
+
+    it('keeps the stored fees while swapkit reports none', async () => {
+      mockTrack({ body: { status: 'swapping', hash: SRC_TX_HASH } });
+
+      await runTracker(walletRequest);
+
+      expect(upsertedSwap().update.fees).toBeUndefined();
+      expect(upsertedSwap().create.fees).toBeUndefined();
     });
   });
 

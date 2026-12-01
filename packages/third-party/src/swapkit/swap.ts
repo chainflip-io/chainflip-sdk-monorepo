@@ -5,10 +5,9 @@ import {
 } from '@chainflip/utils/chainflip';
 import { z } from 'zod';
 import env from '../env.js';
-import prisma, { type Chain } from '../prisma.js';
+import prisma, { type Chain, type Prisma } from '../prisma.js';
 import { SwapkitApiError, swapkitFetch, toServiceError } from './api.js';
 import {
-  type QuoteParams,
   quoteParamsSchema,
   quoteSwapkit,
   toAssetAndChain,
@@ -29,6 +28,7 @@ type SwapkitSwapResponse = {
   sellAmount: string;
   expectedBuyAmount: string;
   expectedBuyAmountMaxSlippage: string;
+  estimatedTime?: { total?: number };
   txType?: string;
   tx?: unknown;
   approvalTx?: unknown;
@@ -48,6 +48,10 @@ const swapRequestSchema = quoteParamsSchema
     swapRequestId: z.uuid().optional(),
     routeId: z.string().min(1),
     providers: z.array(z.string().min(1)).min(1),
+    minSwapOutputAmount: z
+      .string()
+      .regex(/^[0-9]+$/, 'minSwapOutputAmount must be an integer in base units')
+      .transform(BigInt),
     sourceAddress: nonEmptyAddress.optional(),
     destAddress: nonEmptyAddress,
     refundAddress: nonEmptyAddress.optional(),
@@ -71,6 +75,7 @@ const swapRequestSchema = quoteParamsSchema
       swapRequestId: args.swapRequestId,
       routeId: args.routeId,
       providers: args.providers,
+      minSwapOutputAmount: args.minSwapOutputAmount,
       isDepositChannel,
       // a deposit channel has no sender, so swapkit is given the refund address in its place
       sourceAddress: isDepositChannel ? refundAddress : args.sourceAddress!,
@@ -92,16 +97,28 @@ const postSwapkitSwap = (request: SwapRequest, routeId: string) =>
     slippageSetting: assetConstants[request.destAsset].chain === 'Tron' ? undefined : 'STRICT',
   });
 
+const priceMovedError = () =>
+  ServiceError.conflict(
+    'The price moved below your minimum payout since the quote, request a new quote',
+    'priceMoved',
+  );
+
 // swapkit keeps a quoted route for 5 minutes, so a swap started later needs a fresh quote. it
-// must come from the same providers, since switching provider needs the user's consent
-const requoteRouteId = async (params: QuoteParams, providers: string[]) => {
-  const { routes } = await quoteSwapkit(params);
-  const route = routes.find((r) => r.providers.map((p) => p.id).join() === providers.join());
+// must come from the same providers and pay at least the minimum the user accepted, since
+// anything else needs the user's consent
+const requoteRouteId = async (request: SwapRequest) => {
+  const { routes } = await quoteSwapkit(request);
+  const route = routes.find(
+    (r) => r.providers.map((p) => p.id).join() === request.providers.join(),
+  );
   if (!route) {
     throw ServiceError.conflict(
       'This route is no longer available, request a new quote',
       'routeUnavailable',
     );
+  }
+  if (BigInt(route.expectedMinSwapOutputAmount) < request.minSwapOutputAmount) {
+    throw priceMovedError();
   }
   return route.routeId;
 };
@@ -111,7 +128,7 @@ const requestSwapWithRequote = async (request: SwapRequest) => {
     return await postSwapkitSwap(request, request.routeId);
   } catch (error) {
     if (!(error instanceof SwapkitApiError) || error.code !== 'swapRouteNotFound') throw error;
-    return postSwapkitSwap(request, await requoteRouteId(request, request.providers));
+    return postSwapkitSwap(request, await requoteRouteId(request));
   }
 };
 
@@ -120,10 +137,7 @@ const callSwapkit = async (request: SwapRequest) => {
     return await requestSwapWithRequote(request);
   } catch (error) {
     if (error instanceof SwapkitApiError && PRICE_MOVED_ERROR_CODES.includes(error.code ?? '')) {
-      throw ServiceError.conflict(
-        'The price moved below your minimum payout since the quote, request a new quote',
-        'priceMoved',
-      );
+      throw priceMovedError();
     }
     throw toServiceError(error);
   }
@@ -154,7 +168,13 @@ const toBaseUnits = (amount: string, asset: ChainflipAsset) =>
 const assertRequestCanBeUpdated = async (swapRequestId: string) => {
   const existing = await prisma.thirdPartySwapRequest.findUnique({
     where: { id: swapRequestId },
-    select: { provider: true, srcTxHash: true, swap: { select: { id: true } } },
+    select: {
+      provider: true,
+      depositAddress: true,
+      depositChannelId: true,
+      srcTxHash: true,
+      swap: { select: { id: true } },
+    },
   });
   if (!existing || existing.provider !== 'SWAPKIT') {
     throw ServiceError.notFound('swap request not found');
@@ -162,6 +182,38 @@ const assertRequestCanBeUpdated = async (swapRequestId: string) => {
   if (existing.swap || existing.srcTxHash) {
     throw ServiceError.conflict('Funds for this swap have already been sent', 'swapStarted');
   }
+  // the user may already have paid into the open channel, so it must not be replaced. wallet
+  // swaps can have one too
+  if (existing.depositAddress || existing.depositChannelId) {
+    throw ServiceError.conflict(
+      'A deposit address was already opened for this swap',
+      'depositChannelOpened',
+    );
+  }
+};
+
+// the swapkit call between the check and this write takes seconds, so a tx hash or channel can
+// arrive in between and must not be overwritten
+const updateSwapRequest = async (
+  swapRequestId: string,
+  data: Prisma.ThirdPartySwapRequestUpdateManyMutationInput,
+) => {
+  const { count } = await prisma.thirdPartySwapRequest.updateMany({
+    where: {
+      id: swapRequestId,
+      provider: 'SWAPKIT',
+      srcTxHash: null,
+      depositAddress: null,
+      depositChannelId: null,
+      swap: { is: null },
+    },
+    data,
+  });
+  if (count === 0) {
+    await assertRequestCanBeUpdated(swapRequestId);
+    throw ServiceError.conflict('This swap was changed by another request', 'swapRequestChanged');
+  }
+  return swapRequestId;
 };
 
 export const requestSwapkitSwap = async (body: unknown) => {
@@ -173,6 +225,7 @@ export const requestSwapkitSwap = async (body: unknown) => {
 
   const swap = await callSwapkit(request);
   const channel = getProviderChannel(swap, request.isDepositChannel);
+  const estimatedDurationSeconds = swap.estimatedTime?.total;
   const fallbackTtlMs = request.isDepositChannel
     ? DEPOSIT_CHANNEL_FALLBACK_TTL_MS
     : WALLET_SWAP_REQUEST_TTL_MS;
@@ -198,15 +251,17 @@ export const requestSwapkitSwap = async (body: unknown) => {
     affiliateFeeBps: env.THIRD_PARTY_SWAPKIT_AFFILIATE_FEE_BPS,
     depositChannelId: channel.depositChannelId,
     depositAddress: channel.depositAddress,
+    estimatedDurationSeconds:
+      estimatedDurationSeconds === undefined ? null : Math.round(estimatedDurationSeconds),
     expiresAt: channel.expiresAt ?? new Date(Date.now() + fallbackTtlMs),
   } as const;
 
-  const swapRequest = request.swapRequestId
-    ? await prisma.thirdPartySwapRequest.update({ where: { id: request.swapRequestId }, data })
-    : await prisma.thirdPartySwapRequest.create({ data });
+  const swapRequestId = request.swapRequestId
+    ? await updateSwapRequest(request.swapRequestId, data)
+    : (await prisma.thirdPartySwapRequest.create({ data })).id;
 
   return {
-    swapRequestId: swapRequest.id,
+    swapRequestId,
     routeId: data.routeId,
     providers: data.routeProviders,
     originType: data.originType,
@@ -224,18 +279,17 @@ export const requestSwapkitSwap = async (body: unknown) => {
   };
 };
 
-const isValidTxHash = (chain: Chain, hash: string) =>
-  (chainflipEvmChains as readonly Chain[]).includes(chain)
-    ? /^0x[0-9a-f]{64}$/i.test(hash)
-    : chain === 'Solana' && /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(hash);
+const isValidTxHash = (chain: Chain, hash: string) => {
+  if (chain === 'Tron') return /^[0-9a-f]{64}$/i.test(hash);
+  if (chain === 'Solana') return /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(hash);
+  return (chainflipEvmChains as readonly Chain[]).includes(chain) && /^0x[0-9a-f]{64}$/i.test(hash);
+};
 
 const txRequestSchema = z.object({ txHash: z.string().trim() });
 
 export const submitSwapkitTx = async (swapRequestId: string, body: unknown) => {
   const parsed = txRequestSchema.safeParse(body);
   if (!parsed.success) throw ServiceError.badRequest(z.prettifyError(parsed.error));
-  const { txHash } = parsed.data;
-
   const swapRequest = z.uuid().safeParse(swapRequestId).success
     ? await prisma.thirdPartySwapRequest.findUnique({
         where: { id: swapRequestId },
@@ -248,6 +302,8 @@ export const submitSwapkitTx = async (swapRequestId: string, body: unknown) => {
   if (swapRequest.originType !== 'WALLET') {
     throw ServiceError.badRequest('only wallet swaps take a transaction hash');
   }
+  const txHash =
+    swapRequest.srcChain === 'Solana' ? parsed.data.txHash : parsed.data.txHash.toLowerCase();
   if (!isValidTxHash(swapRequest.srcChain, txHash)) {
     throw ServiceError.badRequest(`invalid ${swapRequest.srcChain} transaction hash`);
   }

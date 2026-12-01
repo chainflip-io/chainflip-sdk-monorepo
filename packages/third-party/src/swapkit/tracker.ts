@@ -6,11 +6,13 @@ import {
 import { setTimeout as sleep } from 'timers/promises';
 import { SwapkitApiError, swapkitFetch } from './api.js';
 import { getSwapkitAssets } from './assets.js';
+import { getFeeUsdValue } from './fees.js';
 import logger, { inspectError } from '../logger.js';
 import prisma, {
   type Chain,
   Prisma,
   type ThirdPartySwap,
+  type ThirdPartySwapFeeType,
   type ThirdPartySwapRequest,
   type ThirdPartySwapStatus,
 } from '../prisma.js';
@@ -42,6 +44,14 @@ type SwapkitTrackLeg = {
   meta?: { refundReason?: string; failReason?: string };
 };
 
+type SwapkitTrackedFee = {
+  type: string;
+  asset: string;
+  amount: string;
+  amountBps?: number;
+  protocol?: string;
+};
+
 type SwapkitTrackResponse = {
   status: SwapkitTrackStatus;
   trackingStatus?: string;
@@ -54,7 +64,7 @@ type SwapkitTrackResponse = {
   meta?: {
     refundReason?: string;
     failReason?: string;
-    fees?: { type: string; amountBps?: number }[];
+    fees?: SwapkitTrackedFee[];
   };
 };
 
@@ -165,6 +175,27 @@ const getAffiliateFeeBps = (tracked: SwapkitTrackResponse) => {
   return fees.reduce((sum, fee) => sum + (fee.amountBps ?? 0), 0);
 };
 
+const feeTypes = new Map<string, ThirdPartySwapFeeType>([
+  ['inbound', 'INGRESS'],
+  ['outbound', 'EGRESS'],
+  ['service', 'SERVICE'],
+  ['affiliate', 'AFFILIATE'],
+  ['liquidity', 'LIQUIDITY'],
+  ['network', 'NETWORK'],
+]);
+
+const toFeeRows = (fees: SwapkitTrackedFee[]) =>
+  Promise.all(
+    fees.map(async (fee) => ({
+      type: feeTypes.get(fee.type) ?? 'OTHER',
+      asset: fee.asset,
+      amountWholeUnits: fee.amount,
+      amountUsd: await getFeeUsdValue(fee),
+      amountBps: fee.amountBps ?? null,
+      protocol: fee.protocol ?? null,
+    })),
+  );
+
 const buildSwapData = async (request: TrackedRequest, tracked: SwapkitTrackResponse) => {
   const srcAsset = toChainflipAsset(request.srcChain, request.srcAsset);
   const destAsset = toChainflipAsset(request.destChain, request.destAsset);
@@ -242,10 +273,18 @@ const trackRequest = async (request: TrackedRequest) => {
   if (!tracked || !txRef) return false;
 
   const data = await buildSwapData(request, tracked);
+  // swapkit leaves fees out until some have settled, so an absent list keeps the stored ones
+  const fees = tracked.meta?.fees && (await toFeeRows(tracked.meta.fees));
   await prisma.thirdPartySwap.upsert({
     where: { swapRequestId: request.id },
-    create: { ...data, swapRequestId: request.id, srcChain: request.srcChain, txRef },
-    update: data,
+    create: {
+      ...data,
+      swapRequestId: request.id,
+      srcChain: request.srcChain,
+      txRef,
+      fees: fees && { create: fees },
+    },
+    update: { ...data, fees: fees && { deleteMany: {}, create: fees } },
   });
   return !request.swap;
 };

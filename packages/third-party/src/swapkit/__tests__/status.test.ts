@@ -35,6 +35,9 @@ const walletRequest = {
   expectedSwapInputAmount: new Prisma.Decimal('1500000000000000000'),
   expectedSwapOutputAmount: new Prisma.Decimal('5000000'),
   expectedMinSwapOutputAmount: new Prisma.Decimal('4950000'),
+  slippageTolerancePercent: new Prisma.Decimal('1'),
+  estimatedDurationSeconds: 660,
+  createdAt: new Date('2026-11-30T09:55:00Z'),
   depositChannelId: null,
   depositAddress: null,
   srcTxHash: null,
@@ -70,6 +73,24 @@ const completedSwap = {
   providerStatus: { status: 'completed' },
   depositFinalisedAt: new Date('2026-11-30T10:00:00Z'),
   completedAt: new Date('2026-11-30T10:05:00Z'),
+  fees: [
+    {
+      type: 'AFFILIATE',
+      asset: 'BTC.BTC',
+      amountWholeUnits: new Prisma.Decimal('0.0003'),
+      amountUsd: new Prisma.Decimal('15'),
+      amountBps: 30,
+      protocol: 'NEAR',
+    },
+    {
+      type: 'LIQUIDITY',
+      asset: 'THOR.RUNE',
+      amountWholeUnits: new Prisma.Decimal('0.14'),
+      amountUsd: null,
+      amountBps: null,
+      protocol: 'THORCHAIN',
+    },
+  ],
 };
 
 const getStatus = async (swapRequest: object | null, id = SWAP_REQUEST_ID) => {
@@ -112,7 +133,9 @@ describe('GET /third-party/swapkit/status/:id', () => {
       swapRequestId: SWAP_REQUEST_ID,
       status: 'WAITING_FOR_DEPOSIT',
       originType: 'WALLET',
-      providers: ['NEAR'],
+      createdAt: '2026-11-30T09:55:00.000Z',
+      routeId: 'route-1',
+      providers: [{ id: 'NEAR', name: 'NEAR' }],
       srcAsset: { chain: 'Ethereum', asset: 'ETH' },
       destAsset: { chain: 'Bitcoin', asset: 'BTC' },
       srcAddress: '0xsender',
@@ -124,6 +147,9 @@ describe('GET /third-party/swapkit/status/:id', () => {
       expectedSwapInputAmount: '1500000000000000000',
       expectedSwapOutputAmount: '5000000',
       expectedMinSwapOutputAmount: '4950000',
+      slippageTolerancePercent: 1,
+      fees: [],
+      estimatedDurationSeconds: 660,
       srcTxHash: null,
       swapInputAmount: null,
       swapOutputAmount: null,
@@ -170,6 +196,24 @@ describe('GET /third-party/swapkit/status/:id', () => {
       depositFinalisedAt: '2026-11-30T10:00:00.000Z',
       completedAt: '2026-11-30T10:05:00.000Z',
       providerStatus: { status: 'completed' },
+      fees: [
+        {
+          type: 'AFFILIATE',
+          asset: 'BTC.BTC',
+          amountWholeUnits: '0.0003',
+          amountUsd: 15,
+          amountBps: 30,
+          protocol: 'NEAR',
+        },
+        {
+          type: 'LIQUIDITY',
+          asset: 'THOR.RUNE',
+          amountWholeUnits: '0.14',
+          amountUsd: null,
+          amountBps: null,
+          protocol: 'THORCHAIN',
+        },
+      ],
     });
   });
 

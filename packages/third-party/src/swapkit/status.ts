@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import prisma, { type ThirdPartySwap, type ThirdPartySwapRequest } from '../prisma.js';
+import { getSwapkitProviders } from './assets.js';
 import ServiceError from '../utils/ServiceError.js';
 
 const getStatus = (request: ThirdPartySwapRequest, swap: ThirdPartySwap | null) => {
@@ -12,19 +13,24 @@ export const getSwapkitStatus = async (swapRequestId: string) => {
   const request = z.uuid().safeParse(swapRequestId).success
     ? await prisma.thirdPartySwapRequest.findUnique({
         where: { id: swapRequestId },
-        include: { swap: true },
+        include: { swap: { include: { fees: { orderBy: { id: 'asc' } } } } },
       })
     : null;
   if (!request || request.provider !== 'SWAPKIT') {
     throw ServiceError.notFound('swap request not found');
   }
   const { swap } = request;
+  const providers = await getSwapkitProviders();
 
   return {
     swapRequestId: request.id,
     status: getStatus(request, swap),
     originType: request.originType,
-    providers: request.routeProviders,
+    createdAt: request.createdAt.toISOString(),
+    routeId: request.routeId,
+    providers: request.routeProviders.map(
+      (id) => providers.get(id) ?? { id, name: id, logoUrl: undefined },
+    ),
     srcAsset: { chain: request.srcChain, asset: request.srcAsset },
     destAsset: { chain: request.destChain, asset: request.destAsset },
     srcAddress: request.srcAddress,
@@ -36,6 +42,17 @@ export const getSwapkitStatus = async (swapRequestId: string) => {
     expectedSwapInputAmount: request.expectedSwapInputAmount.toFixed(),
     expectedSwapOutputAmount: request.expectedSwapOutputAmount.toFixed(),
     expectedMinSwapOutputAmount: request.expectedMinSwapOutputAmount.toFixed(),
+    slippageTolerancePercent: request.slippageTolerancePercent?.toNumber() ?? null,
+    fees:
+      swap?.fees.map((fee) => ({
+        type: fee.type,
+        asset: fee.asset,
+        amountWholeUnits: fee.amountWholeUnits.toFixed(),
+        amountUsd: fee.amountUsd?.toNumber() ?? null,
+        amountBps: fee.amountBps,
+        protocol: fee.protocol,
+      })) ?? [],
+    estimatedDurationSeconds: request.estimatedDurationSeconds,
     srcTxHash: request.srcTxHash ?? swap?.txRef ?? null,
     swapInputAmount: swap?.swapInputAmount?.toFixed() ?? null,
     swapOutputAmount: swap?.swapOutputAmount?.toFixed() ?? null,

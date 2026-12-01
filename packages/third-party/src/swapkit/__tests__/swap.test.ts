@@ -11,7 +11,6 @@ const prismaMock = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   thirdPartySwapRequest: {
     create: vi.fn(),
-    update: vi.fn(),
     updateMany: vi.fn(),
     findUnique: vi.fn(),
   },
@@ -99,6 +98,7 @@ const walletSwap = {
   slippageTolerancePercent: 1,
   routeId: 'route-1',
   providers: ['NEAR'],
+  minSwapOutputAmount: '4950000',
   sourceAddress: '0xsender',
   destAddress: 'bc1qdest',
 };
@@ -111,6 +111,7 @@ const depositSwap = {
   amount: '10000000',
   routeId: 'route-1',
   providers: ['NEAR'],
+  minSwapOutputAmount: '2850000000000000000',
   destAddress: '0xdest',
   refundAddress: 'bc1qrefund',
 };
@@ -131,7 +132,7 @@ describe('POST /third-party/swapkit/swap', () => {
     vi.stubEnv('THIRD_PARTY_SWAPKIT_API_KEY', 'test-key');
     prismaMock.$queryRaw.mockResolvedValue([]);
     prismaMock.thirdPartySwapRequest.create.mockReset().mockResolvedValue({ id: SWAP_REQUEST_ID });
-    prismaMock.thirdPartySwapRequest.update.mockReset().mockResolvedValue({ id: SWAP_REQUEST_ID });
+    prismaMock.thirdPartySwapRequest.updateMany.mockReset().mockResolvedValue({ count: 1 });
     prismaMock.thirdPartySwapRequest.findUnique.mockReset();
   });
 
@@ -182,8 +183,21 @@ describe('POST /third-party/swapkit/swap', () => {
           affiliateFeeBps: 30,
           depositChannelId: null,
           depositAddress: null,
+          estimatedDurationSeconds: null,
           expiresAt: expect.any(Date),
         },
+      });
+    });
+
+    it('stores the rounded duration', async () => {
+      mockSwapkit({
+        swap: () => ({ body: { ...swapResponse, estimatedTime: { total: 642.5 } } }),
+      });
+
+      await postSwap(walletSwap);
+
+      expect(prismaMock.thirdPartySwapRequest.create.mock.calls[0][0].data).toMatchObject({
+        estimatedDurationSeconds: 643,
       });
     });
 
@@ -361,6 +375,31 @@ describe('POST /third-party/swapkit/swap', () => {
       expect(res.body.error).toBe('routeUnavailable');
       expect(swapBodies(calls)).toHaveLength(1);
     });
+
+    it('fails when the new route pays less than the accepted minimum', async () => {
+      const calls = mockSwapkit({
+        swap: expiredThenOk(),
+        quoteRoutes: [
+          { ...swapResponse, routeId: 'route-2', expectedBuyAmountMaxSlippage: '0.0494', fees: [] },
+        ],
+      });
+
+      const res = await postSwap(walletSwap);
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('priceMoved');
+      expect(swapBodies(calls)).toHaveLength(1);
+    });
+  });
+
+  it('rejects a request without the accepted minimum payout', async () => {
+    const calls = mockSwapkit();
+    const { minSwapOutputAmount: _, ...withoutMinimum } = walletSwap;
+
+    const res = await postSwap(withoutMinimum);
+
+    expect(res.status).toBe(400);
+    expect(swapBodies(calls)).toHaveLength(0);
   });
 
   it.each(['outputBelowPublishedFloor', 'outputAmountDeviationTooHigh'])(
@@ -386,8 +425,16 @@ describe('POST /third-party/swapkit/swap', () => {
       const res = await postSwap({ ...walletSwap, swapRequestId: SWAP_REQUEST_ID });
 
       expect(res.status).toBe(200);
-      expect(prismaMock.thirdPartySwapRequest.update).toHaveBeenCalledWith({
-        where: { id: SWAP_REQUEST_ID },
+      expect(res.body.swapRequestId).toBe(SWAP_REQUEST_ID);
+      expect(prismaMock.thirdPartySwapRequest.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: SWAP_REQUEST_ID,
+          provider: 'SWAPKIT',
+          srcTxHash: null,
+          depositAddress: null,
+          depositChannelId: null,
+          swap: { is: null },
+        },
         data: expect.objectContaining({ routeId: 'route-1' }),
       });
       expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
@@ -430,6 +477,53 @@ describe('POST /third-party/swapkit/swap', () => {
       expect(res.body.error).toBe('swapStarted');
       expect(swapBodies(calls)).toHaveLength(0);
     });
+
+    it('rejects a swap request whose deposit channel is open', async () => {
+      const calls = mockSwapkit();
+      prismaMock.thirdPartySwapRequest.findUnique.mockResolvedValue({
+        provider: 'SWAPKIT',
+        originType: 'DEPOSIT_CHANNEL',
+        depositAddress: 'bc1qdeposit',
+        srcTxHash: null,
+        swap: null,
+      });
+
+      const res = await postSwap({ ...depositSwap, swapRequestId: SWAP_REQUEST_ID });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('depositChannelOpened');
+      expect(swapBodies(calls)).toHaveLength(0);
+    });
+
+    it('rejects a wallet swap request that was given a provider channel', async () => {
+      const calls = mockSwapkit();
+      prismaMock.thirdPartySwapRequest.findUnique.mockResolvedValue({
+        provider: 'SWAPKIT',
+        depositAddress: null,
+        depositChannelId: 'near-channel-1',
+        srcTxHash: null,
+        swap: null,
+      });
+
+      const res = await postSwap({ ...walletSwap, swapRequestId: SWAP_REQUEST_ID });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('depositChannelOpened');
+      expect(swapBodies(calls)).toHaveLength(0);
+    });
+
+    it('rejects the update when a transaction was submitted during the swapkit call', async () => {
+      mockSwapkit();
+      prismaMock.thirdPartySwapRequest.findUnique
+        .mockResolvedValueOnce({ provider: 'SWAPKIT', swap: null })
+        .mockResolvedValueOnce({ provider: 'SWAPKIT', srcTxHash: TX_HASH, swap: null });
+      prismaMock.thirdPartySwapRequest.updateMany.mockResolvedValue({ count: 0 });
+
+      const res = await postSwap({ ...walletSwap, swapRequestId: SWAP_REQUEST_ID });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('swapStarted');
+    });
   });
 });
 
@@ -468,6 +562,13 @@ describe('POST /third-party/swapkit/swap/:id/tx', () => {
     });
   });
 
+  it('stores a hex hash in lowercase', async () => {
+    const res = await postTx(TX_HASH.toUpperCase().replace('0X', '0x'));
+
+    expect(res.status).toBe(200);
+    expect(res.body.srcTxHash).toBe(TX_HASH);
+  });
+
   it('accepts a solana signature', async () => {
     prismaMock.thirdPartySwapRequest.findUnique.mockResolvedValue({
       ...walletRequest,
@@ -477,6 +578,18 @@ describe('POST /third-party/swapkit/swap/:id/tx', () => {
       '5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW';
 
     const res = await postTx(signature);
+
+    expect(res.status).toBe(200);
+    expect(res.body.srcTxHash).toBe(signature);
+  });
+
+  it('accepts a tron txid without a 0x prefix', async () => {
+    prismaMock.thirdPartySwapRequest.findUnique.mockResolvedValue({
+      ...walletRequest,
+      srcChain: 'Tron',
+    });
+
+    const res = await postTx('ab'.repeat(32));
 
     expect(res.status).toBe(200);
   });
@@ -522,12 +635,11 @@ describe('POST /third-party/swapkit/swap/:id/tx', () => {
     expect(res.status).toBe(404);
   });
 
-  it('is unavailable in maintenance mode', async () => {
+  it('accepts a transaction hash in maintenance mode', async () => {
     vi.stubEnv('THIRD_PARTY_MAINTENANCE_MODE', 'true');
 
     const res = await postTx(TX_HASH);
 
-    expect(res.status).toBe(503);
-    expect(prismaMock.thirdPartySwapRequest.updateMany).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
   });
 });

@@ -82,6 +82,7 @@ model ThirdPartySwapRequest {
   affiliateFeeBps             Int
   depositChannelId            String?
   depositAddress              String?
+  estimatedDurationSeconds    Int?
   // reported by the client after broadcasting a wallet swap, so unverified until swapkit tracks it
   srcTxHash                   String?
   expiresAt                   DateTime           @db.Timestamptz(3)
@@ -119,9 +120,39 @@ model ThirdPartySwap {
   updatedAt                DateTime              @updatedAt @db.Timestamptz(3)
   swapRequest              ThirdPartySwapRequest @relation(fields: [swapRequestId], references: [id])
   swapRequestId            String                @unique
+  fees                     ThirdPartySwapFee[]
 
   @@index([srcChain, txRef])
   @@index([status, updatedAt])
   @@map("ThirdPartySwaps")
+  @@schema("third_party")
+}
+
+enum ThirdPartySwapFeeType {
+  INGRESS
+  EGRESS
+  SERVICE
+  AFFILIATE
+  LIQUIDITY
+  NETWORK
+  OTHER
+
+  @@schema("third_party")
+}
+
+// the fees swapkit reports as settled, replaced whenever the tracker reads a new set
+model ThirdPartySwapFee {
+  id               BigInt                @id @default(autoincrement())
+  swap             ThirdPartySwap        @relation(fields: [swapId], references: [id], onDelete: Cascade)
+  swapId           BigInt
+  type             ThirdPartySwapFeeType
+  asset            String
+  amountWholeUnits Decimal  // since fee can be collected in any asset
+  amountUsd        Decimal?
+  amountBps        Int?
+  protocol         String?
+
+  @@index([swapId])
+  @@map("ThirdPartySwapFees")
   @@schema("third_party")
 }

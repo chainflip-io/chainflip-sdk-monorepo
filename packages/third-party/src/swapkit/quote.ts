@@ -11,10 +11,11 @@ import { z } from 'zod';
 import env from '../env.js';
 import { SwapkitApiError, swapkitFetch } from './api.js';
 import { getSwapkitAssets, getSwapkitProviders, type SwapkitProvider } from './assets.js';
+import { getFeeUsdValue } from './fees.js';
 import { fromWholeUnits, toWholeUnits } from '../utils/amounts.js';
 import ServiceError from '../utils/ServiceError.js';
 
-type SwapkitFee = {
+export type SwapkitFee = {
   type: 'inbound' | 'outbound' | 'liquidity' | 'network' | 'affiliate' | 'service';
   amount: string;
   asset: string;
@@ -81,12 +82,21 @@ export const toAssetAndChain = (asset: ChainflipAsset) => ({
   asset: assetConstants[asset].symbol,
 });
 
-const buildRoute = (
+const toRouteFees = (fees: SwapkitFee[]) =>
+  Promise.all(
+    fees.map(async (fee) => ({
+      type: fee.type,
+      asset: fee.asset,
+      amountWholeUnits: fee.amount,
+      amountUsd: await getFeeUsdValue(fee),
+    })),
+  );
+
+const buildRoute = async (
   route: SwapkitQuoteRoute,
   srcAsset: ChainflipAsset,
   destAsset: ChainflipAsset,
   slippageTolerancePercent: number | undefined,
-  assetsByIdentifier: Map<string, ChainflipAsset>,
   providers: Map<string, SwapkitProvider>,
 ) => {
   const srcDecimals = assetConstants[srcAsset].decimals;
@@ -110,18 +120,7 @@ const buildRoute = (
     ).toString(),
     slippageTolerancePercent: slippageTolerancePercent ?? null,
     estimatedDurationSeconds: route.estimatedTime?.total ?? null,
-    // fees in assets chainflip doesn't list (e.g. THOR.RUNE) are left out
-    fees: route.fees.flatMap((fee) => {
-      const asset = assetsByIdentifier.get(fee.asset.toLowerCase());
-      if (!asset) return [];
-      return [
-        {
-          type: fee.type,
-          ...toAssetAndChain(asset),
-          amount: fromWholeUnits(fee.amount, assetConstants[asset].decimals).toString(),
-        },
-      ];
-    }),
+    fees: await toRouteFees(route.fees),
   };
 };
 
@@ -131,7 +130,7 @@ export const quoteSwapkit = async ({
   amount,
   slippageTolerancePercent,
 }: QuoteParams) => {
-  const [{ identifiers, assetsByIdentifier }, providers] = await Promise.all([
+  const [{ identifiers }, providers] = await Promise.all([
     getSwapkitAssets(),
     getSwapkitProviders(),
   ]);
@@ -159,14 +158,9 @@ export const quoteSwapkit = async ({
   }
 
   return {
-    routes: quote.routes.map((route) =>
-      buildRoute(
-        route,
-        srcAsset,
-        destAsset,
-        slippageTolerancePercent,
-        assetsByIdentifier,
-        providers,
+    routes: await Promise.all(
+      quote.routes.map((route) =>
+        buildRoute(route, srcAsset, destAsset, slippageTolerancePercent, providers),
       ),
     ),
   };
