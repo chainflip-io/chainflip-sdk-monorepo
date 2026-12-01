@@ -197,6 +197,20 @@ const assertSwapMatchesRequest = async (swap: SwapkitSwapResponse, request: Swap
   }
 };
 
+const assertPayoutFloor = (swap: SwapkitSwapResponse, request: SwapRequest) => {
+  const minSwapOutputAmount = BigInt(
+    toBaseUnits(swap.expectedBuyAmountMaxSlippage, request.destAsset),
+  );
+  if (minSwapOutputAmount < request.minSwapOutputAmount) {
+    logger.info('swapkit swap pays less than the accepted minimum', {
+      routeId: swap.routeId,
+      acceptedMin: request.minSwapOutputAmount.toString(),
+      swapMin: minSwapOutputAmount.toString(),
+    });
+    throw priceMovedError();
+  }
+};
+
 const assertRequestCanBeUpdated = async (swapRequestId: string) => {
   const existing = await prisma.thirdPartySwapRequest.findUnique({
     where: { id: swapRequestId },
@@ -257,6 +271,7 @@ export const requestSwapkitSwap = async (body: unknown) => {
 
   const swap = await callSwapkit(request);
   await assertSwapMatchesRequest(swap, request);
+  assertPayoutFloor(swap, request);
   const channel = getProviderChannel(swap, request.isDepositChannel);
   const estimatedDurationSeconds = swap.estimatedTime?.total;
   const fallbackTtlMs = request.isDepositChannel

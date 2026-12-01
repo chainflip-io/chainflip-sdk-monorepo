@@ -158,6 +158,18 @@ describe('POST /third-party/swapkit/swap', () => {
     expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
   });
 
+  it('rejects a swap whose payout floor is below the accepted minimum', async () => {
+    mockSwapkit({
+      swap: () => ({ body: { ...swapResponse, expectedBuyAmountMaxSlippage: '0.04949999' } }),
+    });
+
+    const res = await postSwap(walletSwap);
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('priceMoved');
+    expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
+  });
+
   it('accepts swapkit identifiers in another letter case', async () => {
     mockSwapkit({ swap: () => ({ body: { ...swapResponse, sellAsset: 'eth.eth' } }) });
 
