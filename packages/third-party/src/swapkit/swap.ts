@@ -191,7 +191,7 @@ const assertSwapMatchesRequest = async (swap: SwapkitSwapResponse, request: Swap
   if (
     !isSameAsset(swap.sellAsset, request.srcAsset) ||
     !isSameAsset(swap.buyAsset, request.destAsset) ||
-    toBaseUnits(swap.sellAmount, request.srcAsset) !== request.amount.toString()
+    BigInt(toBaseUnits(swap.sellAmount, request.srcAsset)) > request.amount
   ) {
     throw ServiceError.badRequest('routeId does not match the requested assets and amount');
   }

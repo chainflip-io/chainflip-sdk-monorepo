@@ -148,7 +148,7 @@ describe('POST /third-party/swapkit/swap', () => {
   it.each([
     ['another sell asset', { sellAsset: 'ETH.USDC-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' }],
     ['another buy asset', { buyAsset: 'ETH.ETH' }],
-    ['another amount', { sellAmount: '1.4' }],
+    ['a larger amount', { sellAmount: '1.6' }],
   ])('rejects a route quoted for %s', async (_, override) => {
     mockSwapkit({ swap: () => ({ body: { ...swapResponse, ...override } }) });
 
@@ -156,6 +156,15 @@ describe('POST /third-party/swapkit/swap', () => {
 
     expect(res.status).toBe(400);
     expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts a sell amount swapkit trimmed while the payout floor holds', async () => {
+    mockSwapkit({ swap: () => ({ body: { ...swapResponse, sellAmount: '1.4999' } }) });
+
+    const res = await postSwap(walletSwap);
+
+    expect(res.status).toBe(200);
+    expect(res.body.expectedSwapInputAmount).toBe('1499900000000000000');
   });
 
   it('rejects a swap whose payout floor is below the accepted minimum', async () => {
