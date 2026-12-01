@@ -198,6 +198,9 @@ const assertSwapMatchesRequest = async (swap: SwapkitSwapResponse, request: Swap
 };
 
 const assertPayoutFloor = (swap: SwapkitSwapResponse, request: SwapRequest) => {
+  // tron addresses can have a lower payout floor because of activation fees
+  if (assetConstants[request.destAsset].chain === 'Tron') return;
+
   const minSwapOutputAmount = BigInt(
     toBaseUnits(swap.expectedBuyAmountMaxSlippage, request.destAsset),
   );

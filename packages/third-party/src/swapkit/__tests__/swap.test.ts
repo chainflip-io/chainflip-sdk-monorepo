@@ -388,6 +388,30 @@ describe('POST /third-party/swapkit/swap', () => {
     expect(swapBodies(calls)[0]).not.toHaveProperty('slippageSetting');
   });
 
+  it('accepts a tron payout whose floor dropped by the address activation', async () => {
+    mockSwapkit({
+      swap: () => ({
+        body: {
+          ...swapResponse,
+          buyAsset: 'TRON.USDT-TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+          expectedBuyAmount: '16.639006',
+          expectedBuyAmountMaxSlippage: '16.139836',
+        },
+      }),
+    });
+
+    const res = await postSwap({
+      ...walletSwap,
+      destChain: 'Tron',
+      destAsset: 'USDT',
+      destAddress: 'TDest',
+      minSwapOutputAmount: '16822497',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.expectedMinSwapOutputAmount).toBe('16139836');
+  });
+
   it('does not enforce a strict floor for tron sells', async () => {
     const calls = mockSwapkit();
 
