@@ -89,6 +89,14 @@ describe('third-party server', () => {
       expect(responses.at(-1)!.headers['retry-after']).toBe('60');
     });
 
+    it('rate limits by socket address in development, where no proxy sets the client IP', async () => {
+      vi.stubEnv('NODE_ENV', 'development');
+
+      const res = await request(await loadApp()).get('/third-party/swapkit/status/123');
+
+      expect(res.status).toBe(404);
+    });
+
     it('rejects requests without a client IP', async () => {
       const res = await request(await loadApp()).post('/third-party/swapkit/swap');
 

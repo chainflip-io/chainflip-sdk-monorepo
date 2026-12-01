@@ -5,6 +5,7 @@ import {
 } from '@chainflip/utils/chainflip';
 import { z } from 'zod';
 import env from '../env.js';
+import logger from '../logger.js';
 import prisma, { type Chain, type Prisma } from '../prisma.js';
 import { SwapkitApiError, swapkitFetch, toServiceError } from './api.js';
 import {
@@ -118,6 +119,12 @@ const requoteRouteId = async (request: SwapRequest) => {
     );
   }
   if (BigInt(route.expectedMinSwapOutputAmount) < request.minSwapOutputAmount) {
+    logger.info('requoted swapkit route pays less than the accepted minimum', {
+      providers: request.providers,
+      acceptedMin: request.minSwapOutputAmount.toString(),
+      requotedMin: route.expectedMinSwapOutputAmount,
+      requotedExpected: route.expectedSwapOutputAmount,
+    });
     throw priceMovedError();
   }
   return route.routeId;
@@ -137,6 +144,11 @@ const callSwapkit = async (request: SwapRequest) => {
     return await requestSwapWithRequote(request);
   } catch (error) {
     if (error instanceof SwapkitApiError && PRICE_MOVED_ERROR_CODES.includes(error.code ?? '')) {
+      logger.info('swapkit rejected the swap below its price floor', {
+        providers: request.providers,
+        code: error.code,
+        message: error.message,
+      });
       throw priceMovedError();
     }
     throw toServiceError(error);

@@ -1,6 +1,7 @@
 import { onRequestAsyncHookHandler } from 'fastify';
 import logger from '../logger.js';
 import prisma from '../prisma.js';
+import { getClientIp } from '../utils/clientIp.js';
 import { handleExit } from '../utils/exit.js';
 import ServiceError from '../utils/ServiceError.js';
 
@@ -29,8 +30,8 @@ export const createIpBlacklist = (): onRequestAsyncHookHandler => {
   });
 
   return async (req) => {
-    const ip = req.headers['cf-connecting-ip'];
-    if (typeof ip !== 'string') return;
+    const ip = getClientIp(req);
+    if (!ip) return;
 
     await initialLoad;
 

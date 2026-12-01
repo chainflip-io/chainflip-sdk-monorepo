@@ -1,4 +1,5 @@
 import { onRequestAsyncHookHandler } from 'fastify';
+import { getClientIp } from '../utils/clientIp.js';
 import { handleExit } from '../utils/exit.js';
 import ServiceError from '../utils/ServiceError.js';
 
@@ -19,8 +20,8 @@ export const createRateLimit = (maxRequestsPerMinute: number): onRequestAsyncHoo
   handleExit(() => clearInterval(interval));
 
   return async (req, reply) => {
-    const ip = req.headers['cf-connecting-ip'];
-    if (typeof ip !== 'string') throw ServiceError.badRequest('missing client IP');
+    const ip = getClientIp(req);
+    if (!ip) throw ServiceError.badRequest('missing client IP');
 
     const count = (counts.get(ip) ?? 0) + 1;
     counts.set(ip, count);
