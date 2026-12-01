@@ -114,12 +114,13 @@ const findRequestsToTrack = () => {
   });
 };
 
+// the channel id comes from swapkit, while the hash is whatever the client submitted
 const getTrackBody = (request: ThirdPartySwapRequest) => {
   const { routeId } = request;
+  if (request.depositChannelId) return { depositChannelId: request.depositChannelId, routeId };
   if (request.srcTxHash) {
     return { hash: request.srcTxHash, chainId: swapkitChainIds[request.srcChain], routeId };
   }
-  if (request.depositChannelId) return { depositChannelId: request.depositChannelId, routeId };
   return { depositAddress: request.depositAddress, routeId };
 };
 
@@ -268,7 +269,7 @@ const forgetFinishedRequests = (requests: TrackedRequest[]) => {
 
 const trackRequest = async (request: TrackedRequest) => {
   const tracked = await track(request);
-  const txRef = request.srcTxHash ?? request.swap?.txRef ?? (tracked && findDepositHash(tracked));
+  const txRef = request.swap?.txRef ?? (tracked && findDepositHash(tracked)) ?? request.srcTxHash;
 
   if (!tracked || !txRef) return false;
 

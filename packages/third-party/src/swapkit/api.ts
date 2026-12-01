@@ -53,7 +53,9 @@ export const swapkitFetch = async <T>(path: string, body?: unknown): Promise<T> 
 
 export const toServiceError = (error: unknown): unknown => {
   if (!(error instanceof SwapkitApiError)) return error;
-  if (error.status >= 400 && error.status < 500) return ServiceError.badRequest(error.message);
+  if (error.status >= 400 && error.status < 500 && error.status !== 429) {
+    return ServiceError.badRequest(error.message);
+  }
 
   logger.warn('swapkit returned an error', { status: error.status, code: error.code });
   return ServiceError.unavailable('SwapKit is unavailable');

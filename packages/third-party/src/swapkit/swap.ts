@@ -8,6 +8,7 @@ import env from '../env.js';
 import logger from '../logger.js';
 import prisma, { type Chain, type Prisma } from '../prisma.js';
 import { SwapkitApiError, swapkitFetch, toServiceError } from './api.js';
+import { getSwapkitAssets } from './assets.js';
 import {
   quoteParamsSchema,
   quoteSwapkit,
@@ -26,6 +27,8 @@ const PRICE_MOVED_ERROR_CODES = ['outputBelowPublishedFloor', 'outputAmountDevia
 type SwapkitSwapResponse = {
   routeId: string;
   providers: string[];
+  sellAsset: string;
+  buyAsset: string;
   sellAmount: string;
   expectedBuyAmount: string;
   expectedBuyAmountMaxSlippage: string;
@@ -87,6 +90,10 @@ const swapRequestSchema = quoteParamsSchema
 
 type SwapRequest = z.output<typeof swapRequestSchema>;
 
+const isTronSwap = (request: SwapRequest) =>
+  assetConstants[request.srcAsset].chain === 'Tron' ||
+  assetConstants[request.destAsset].chain === 'Tron';
+
 const postSwapkitSwap = (request: SwapRequest, routeId: string) =>
   swapkitFetch<SwapkitSwapResponse>('/v3/swap', {
     routeId,
@@ -94,8 +101,7 @@ const postSwapkitSwap = (request: SwapRequest, routeId: string) =>
     destinationAddress: request.destAddress,
     refundAddress: request.refundAddress,
     disableBuildTx: request.isDepositChannel || undefined,
-    // new tron addresses pay an activation fee out of the output, so a strict floor would fail
-    slippageSetting: assetConstants[request.destAsset].chain === 'Tron' ? undefined : 'STRICT',
+    slippageSetting: isTronSwap(request) ? undefined : 'STRICT',
   });
 
 const priceMovedError = () =>
@@ -177,6 +183,20 @@ const getProviderChannel = (swap: SwapkitSwapResponse, isDepositChannel: boolean
 const toBaseUnits = (amount: string, asset: ChainflipAsset) =>
   fromWholeUnits(amount, assetConstants[asset].decimals).toString();
 
+const assertSwapMatchesRequest = async (swap: SwapkitSwapResponse, request: SwapRequest) => {
+  const { identifiers } = await getSwapkitAssets();
+  const isSameAsset = (identifier: string, asset: ChainflipAsset) =>
+    identifier.toLowerCase() === identifiers.get(asset)?.toLowerCase();
+
+  if (
+    !isSameAsset(swap.sellAsset, request.srcAsset) ||
+    !isSameAsset(swap.buyAsset, request.destAsset) ||
+    toBaseUnits(swap.sellAmount, request.srcAsset) !== request.amount.toString()
+  ) {
+    throw ServiceError.badRequest('routeId does not match the requested assets and amount');
+  }
+};
+
 const assertRequestCanBeUpdated = async (swapRequestId: string) => {
   const existing = await prisma.thirdPartySwapRequest.findUnique({
     where: { id: swapRequestId },
@@ -236,6 +256,7 @@ export const requestSwapkitSwap = async (body: unknown) => {
   if (request.swapRequestId) await assertRequestCanBeUpdated(request.swapRequestId);
 
   const swap = await callSwapkit(request);
+  await assertSwapMatchesRequest(swap, request);
   const channel = getProviderChannel(swap, request.isDepositChannel);
   const estimatedDurationSeconds = swap.estimatedTime?.total;
   const fallbackTtlMs = request.isDepositChannel
@@ -320,14 +341,16 @@ export const submitSwapkitTx = async (swapRequestId: string, body: unknown) => {
     throw ServiceError.badRequest(`invalid ${swapRequest.srcChain} transaction hash`);
   }
 
-  // matching on the stored hash keeps a concurrent submission of another hash from overwriting it
   const { count } = await prisma.thirdPartySwapRequest.updateMany({
-    where: { id: swapRequestId, OR: [{ srcTxHash: null }, { srcTxHash: txHash }] },
+    where: {
+      id: swapRequestId,
+      OR: [{ srcTxHash: null, swap: { is: null } }, { srcTxHash: txHash }],
+    },
     data: { srcTxHash: txHash },
   });
   if (count === 0) {
     throw ServiceError.conflict(
-      'A different transaction was already submitted for this swap',
+      'A different transaction was already submitted or seen for this swap',
       'txAlreadySubmitted',
     );
   }

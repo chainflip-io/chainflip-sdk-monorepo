@@ -283,6 +283,15 @@ describe('POST /third-party/swapkit/quote', () => {
     expect(res.body).toEqual({ message: 'amount too small' });
   });
 
+  it('reports swapkit rate limiting as unavailable', async () => {
+    mockSwapkit(() => ({ status: 429, body: { message: 'too many requests' } }));
+
+    const res = await postQuote(ethToBtc);
+
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ message: 'SwapKit is unavailable' });
+  });
+
   it('reports swapkit outages as unavailable', async () => {
     mockSwapkit(() => ({ status: 502, body: {} }));
 

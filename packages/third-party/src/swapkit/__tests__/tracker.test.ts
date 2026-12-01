@@ -273,6 +273,21 @@ describe(`trackSwapkitSwaps`, () => {
     });
   });
 
+  it('tracks a wallet swap paid into a provider channel by the channel, not the submitted hash', async () => {
+    const trackBodies = mockTrack({
+      body: { status: 'pending', hash: PLACEHOLDER_HASH, legs: [{ hash: DEPOSIT_HASH }] },
+    });
+
+    await runTracker({
+      ...walletRequest,
+      depositChannelId: 'near-channel-1',
+      depositAddress: 'near-deposit',
+    });
+
+    expect(trackBodies).toEqual([{ depositChannelId: 'near-channel-1', routeId: 'route-1' }]);
+    expect(upsertedSwap().create.txRef).toBe(DEPOSIT_HASH);
+  });
+
   it('tracks a deposit channel without an id by its address', async () => {
     const trackBodies = mockTrack();
 

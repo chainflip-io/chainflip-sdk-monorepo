@@ -38,6 +38,8 @@ const evmTx = { to: '0xrouter', from: '0xsender', value: '0', data: '0xdata' };
 const swapResponse = {
   routeId: 'route-1',
   providers: ['NEAR'],
+  sellAsset: 'ETH.ETH',
+  buyAsset: 'BTC.BTC',
   sellAmount: '1.5',
   expectedBuyAmount: '0.05',
   expectedBuyAmountMaxSlippage: '0.0495',
@@ -53,6 +55,8 @@ const nearChannel = {
 const depositSwapResponse = {
   routeId: 'route-1',
   providers: ['NEAR'],
+  sellAsset: 'BTC.BTC',
+  buyAsset: 'ETH.ETH',
   sellAmount: '0.1',
   expectedBuyAmount: '2.9',
   expectedBuyAmountMaxSlippage: '2.85',
@@ -139,6 +143,27 @@ describe('POST /third-party/swapkit/swap', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['another sell asset', { sellAsset: 'ETH.USDC-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' }],
+    ['another buy asset', { buyAsset: 'ETH.ETH' }],
+    ['another amount', { sellAmount: '1.4' }],
+  ])('rejects a route quoted for %s', async (_, override) => {
+    mockSwapkit({ swap: () => ({ body: { ...swapResponse, ...override } }) });
+
+    const res = await postSwap(walletSwap);
+
+    expect(res.status).toBe(400);
+    expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts swapkit identifiers in another letter case', async () => {
+    mockSwapkit({ swap: () => ({ body: { ...swapResponse, sellAsset: 'eth.eth' } }) });
+
+    const res = await postSwap(walletSwap);
+
+    expect(res.status).toBe(200);
   });
 
   describe('from a wallet', () => {
@@ -338,6 +363,14 @@ describe('POST /third-party/swapkit/swap', () => {
     const calls = mockSwapkit();
 
     await postSwap({ ...walletSwap, destChain: 'Tron', destAsset: 'USDT', destAddress: 'TDest' });
+
+    expect(swapBodies(calls)[0]).not.toHaveProperty('slippageSetting');
+  });
+
+  it('does not enforce a strict floor for tron sells', async () => {
+    const calls = mockSwapkit();
+
+    await postSwap({ ...walletSwap, srcChain: 'Tron', srcAsset: 'USDT', sourceAddress: 'TSource' });
 
     expect(swapBodies(calls)[0]).not.toHaveProperty('slippageSetting');
   });
@@ -557,7 +590,10 @@ describe('POST /third-party/swapkit/swap/:id/tx', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ swapRequestId: SWAP_REQUEST_ID, srcTxHash: TX_HASH });
     expect(prismaMock.thirdPartySwapRequest.updateMany).toHaveBeenCalledWith({
-      where: { id: SWAP_REQUEST_ID, OR: [{ srcTxHash: null }, { srcTxHash: TX_HASH }] },
+      where: {
+        id: SWAP_REQUEST_ID,
+        OR: [{ srcTxHash: null, swap: { is: null } }, { srcTxHash: TX_HASH }],
+      },
       data: { srcTxHash: TX_HASH },
     });
   });

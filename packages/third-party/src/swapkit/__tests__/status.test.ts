@@ -179,6 +179,16 @@ describe('GET /third-party/swapkit/status/:id', () => {
     expect(res.body.status).toBe('EXPIRED');
   });
 
+  it('reports the deposit hash swapkit saw over the one the client submitted', async () => {
+    const res = await getStatus({
+      ...walletRequest,
+      srcTxHash: SRC_TX_HASH,
+      swap: completedSwap,
+    });
+
+    expect(res.body.srcTxHash).toBe('deposit-tx');
+  });
+
   it('reports the swap once funds have arrived', async () => {
     const res = await getStatus({
       ...depositRequest,

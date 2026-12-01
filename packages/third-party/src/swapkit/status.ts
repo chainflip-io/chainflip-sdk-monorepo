@@ -53,7 +53,7 @@ export const getSwapkitStatus = async (swapRequestId: string) => {
         protocol: fee.protocol,
       })) ?? [],
     estimatedDurationSeconds: request.estimatedDurationSeconds,
-    srcTxHash: request.srcTxHash ?? swap?.txRef ?? null,
+    srcTxHash: swap?.txRef ?? request.srcTxHash ?? null,
     swapInputAmount: swap?.swapInputAmount?.toFixed() ?? null,
     swapOutputAmount: swap?.swapOutputAmount?.toFixed() ?? null,
     refundAmount: swap?.refundAmount?.toFixed() ?? null,
