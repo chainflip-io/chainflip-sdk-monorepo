@@ -1,3 +1,4 @@
+import { type ChainflipAsset } from '@chainflip/utils/chainflip';
 import { setTimeout as sleep } from 'timers/promises';
 import { getSwapkitAssets } from './assets.js';
 import { fetchUsdPrices, toUsdValue, toUsdValueOfBaseUnits, type UsdPrices } from './prices.js';
@@ -190,6 +191,16 @@ const isComplete = ({ status, refundAmount }: SwapData) =>
   !IN_PROGRESS_STATUSES.includes(status) &&
   !((status === 'REFUNDED' || status === 'PARTIALLY_REFUNDED') && refundAmount === null);
 
+// non-critical, so continue if it fails
+const loadIdentifiersForPricing = async () => {
+  try {
+    return (await getSwapkitAssets()).identifiers;
+  } catch (error) {
+    logger.warn('failed to load swapkit assets to price a swap', { error: inspectError(error) });
+    return new Map<ChainflipAsset, string>();
+  }
+};
+
 const getCompletedSwapPrices = async (
   request: TrackedRequest,
   tracked: SwapkitTrackResponse,
@@ -197,7 +208,7 @@ const getCompletedSwapPrices = async (
 ) => {
   const srcAsset = toChainflipAsset(request.srcChain, request.srcAsset);
   const destAsset = toChainflipAsset(request.destChain, request.destAsset);
-  const { identifiers } = await getSwapkitAssets();
+  const identifiers = await loadIdentifiersForPricing();
   const srcId = identifiers.get(srcAsset) ?? '';
   const destId = identifiers.get(destAsset) ?? '';
   const feeAssets = tracked.meta?.fees?.map((fee) => fee.asset) ?? [];

@@ -132,18 +132,22 @@ const parseTransient = (providerStatus: unknown) => {
 export const getEstimatedSecondsRemaining = (providerStatus: unknown) =>
   parseTransient(providerStatus)?.estimatedTimeToComplete ?? null;
 
+const getStreamingDetails = (providerStatus: unknown) =>
+  parseTransient(providerStatus)?.providerDetails?.streamingDetails;
+
 export const getDcaProgress = (providerStatus: unknown) => {
-  const details = parseTransient(providerStatus)?.providerDetails?.streamingDetails;
+  const details = getStreamingDetails(providerStatus);
   if (!details) return null;
+  const refundedChunks = details.subSwapsMap.filter((s) => s === REFUNDED_CHUNK).length;
   return {
     dcaTotalChunks: details.quantity,
-    dcaExecutedChunksCount: details.count,
-    dcaRefundedChunksCount: details.subSwapsMap.filter((s) => s === REFUNDED_CHUNK).length,
+    dcaExecutedChunksCount: details.count - refundedChunks,
+    dcaRefundedChunksCount: refundedChunks,
     dcaIntervalBlocks: details.interval,
   };
 };
 
 export const isDcaInProgress = (providerStatus: unknown) => {
-  const progress = getDcaProgress(providerStatus);
-  return Boolean(progress && progress.dcaExecutedChunksCount < progress.dcaTotalChunks);
+  const details = getStreamingDetails(providerStatus);
+  return Boolean(details && details.count < details.quantity);
 };
