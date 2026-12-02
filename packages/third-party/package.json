@@ -8,7 +8,7 @@
     "build": "pnpm clean && prisma generate && tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
     "clean": "rm -rf dist",
     "dev": "NODE_ENV=development tsx watch -r dotenv/config src/index.ts",
-    "start": "node dist/packages/third-party/src/index.js",
+    "start": "dotenvx run -- node dist/packages/third-party/src/index.js",
     "postinstall": "prisma generate",
     "test": "vitest",
     "test:ci": "CI=1 pnpm test",
@@ -19,7 +19,7 @@
     "typecheck": "tsc --noEmit",
     "generate:models": "prisma generate",
     "migrate:dev": "prisma migrate dev",
-    "migrate:deploy": "prisma migrate deploy"
+    "migrate:deploy": "dotenvx run -- prisma migrate deploy"
   },
   "license": "ISC",
   "engines": {
@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@chainflip/utils": "2.3.7",
+    "@dotenvx/dotenvx": "^1.45.1",
     "@fastify/cors": "^11.4.3",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
