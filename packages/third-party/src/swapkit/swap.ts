@@ -6,7 +6,7 @@ import {
 import { z } from 'zod';
 import env from '../env.js';
 import logger from '../logger.js';
-import prisma, { type Chain, type Prisma } from '../prisma.js';
+import prisma, { type Chain, Prisma } from '../prisma.js';
 import { SwapkitApiError, swapkitFetch, toServiceError } from './api.js';
 import { getSwapkitAssets } from './assets.js';
 import { fetchUsdPrices, toPriceMap, toUsdValue } from './prices.js';
@@ -361,12 +361,21 @@ const isValidTxHash = (chain: Chain, hash: string) => {
 
 const txRequestSchema = z.object({ txHash: z.string().trim() });
 
-const assertTxNotUsedElsewhere = async (swapRequestId: string, txHash: string) => {
-  const other = await prisma.thirdPartySwapRequest.findFirst({
-    where: { provider: 'SWAPKIT', srcTxHash: txHash, id: { not: swapRequestId } },
-    select: { id: true },
-  });
-  if (other) {
+const isUniqueViolation = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+
+const claimTransaction = async (swapRequestId: string, txHash: string) => {
+  try {
+    const { count } = await prisma.thirdPartySwapRequest.updateMany({
+      where: {
+        id: swapRequestId,
+        OR: [{ srcTxHash: null, swap: { is: null } }, { srcTxHash: txHash }],
+      },
+      data: { srcTxHash: txHash },
+    });
+    return count > 0;
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
     throw ServiceError.conflict(
       'This transaction was already submitted for another swap',
       'txUsedElsewhere',
@@ -394,16 +403,7 @@ export const submitSwapkitTx = async (swapRequestId: string, body: unknown) => {
   if (!isValidTxHash(swapRequest.srcChain, txHash)) {
     throw ServiceError.badRequest(`invalid ${swapRequest.srcChain} transaction hash`);
   }
-  await assertTxNotUsedElsewhere(swapRequestId, txHash);
-
-  const { count } = await prisma.thirdPartySwapRequest.updateMany({
-    where: {
-      id: swapRequestId,
-      OR: [{ srcTxHash: null, swap: { is: null } }, { srcTxHash: txHash }],
-    },
-    data: { srcTxHash: txHash },
-  });
-  if (count === 0) {
+  if (!(await claimTransaction(swapRequestId, txHash))) {
     throw ServiceError.conflict(
       'A different transaction was already submitted or seen for this swap',
       'txAlreadySubmitted',

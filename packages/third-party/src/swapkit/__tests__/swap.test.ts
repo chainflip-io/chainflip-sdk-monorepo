@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/third-party';
 import request from 'supertest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -13,11 +14,13 @@ const prismaMock = vi.hoisted(() => ({
     create: vi.fn(),
     updateMany: vi.fn(),
     findUnique: vi.fn(),
-    findFirst: vi.fn(),
   },
 }));
 
-vi.mock('../../prisma.js', () => ({ default: prismaMock }));
+vi.mock('../../prisma.js', async () => ({
+  default: prismaMock,
+  Prisma: (await import('@prisma/third-party')).Prisma,
+}));
 vi.mock('../../utils/exit.js', () => ({ handleExit: vi.fn() }));
 
 const SWAP_REQUEST_ID = '0199d0c4-6b1e-7a3c-9f0e-2a4b6c8d0e1f';
@@ -690,7 +693,6 @@ describe('POST /third-party/swapkit/swap/:id/tx', () => {
     prismaMock.$queryRaw.mockResolvedValue([]);
     prismaMock.thirdPartySwapRequest.findUnique.mockReset().mockResolvedValue(walletRequest);
     prismaMock.thirdPartySwapRequest.updateMany.mockReset().mockResolvedValue({ count: 1 });
-    prismaMock.thirdPartySwapRequest.findFirst.mockReset().mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -698,13 +700,17 @@ describe('POST /third-party/swapkit/swap/:id/tx', () => {
   });
 
   it('rejects a transaction submitted for another swap request', async () => {
-    prismaMock.thirdPartySwapRequest.findFirst.mockResolvedValue({ id: 'other-request' });
+    prismaMock.thirdPartySwapRequest.updateMany.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed on srcTxHash', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
 
     const res = await postTx(TX_HASH);
 
     expect(res.status).toBe(409);
     expect(res.body.error).toBe('txUsedElsewhere');
-    expect(prismaMock.thirdPartySwapRequest.updateMany).not.toHaveBeenCalled();
   });
 
   it('stores the transaction hash unless another one is stored', async () => {

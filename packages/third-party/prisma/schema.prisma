@@ -97,7 +97,7 @@ model ThirdPartySwapRequest {
   @@index([srcAddress])
   @@index([destAddress])
   @@index([refundAddress])
-  @@index([srcTxHash])
+  @@unique([srcTxHash])
   @@index([expiresAt])
   @@index([createdAt])
   @@map("ThirdPartySwapRequests")
