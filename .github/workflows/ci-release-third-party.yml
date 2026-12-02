@@ -11,7 +11,7 @@ on:
       - 'third-party/v*'
     branches:
       - main
-      - release/*
+      - release/third-party/*
     paths:
       - packages/third-party/**
       - packages/shared/**
