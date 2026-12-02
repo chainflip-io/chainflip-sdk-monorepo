@@ -147,6 +147,8 @@ describe('GET /third-party/swapkit/status/:id', () => {
       expectedSwapInputAmount: '1500000000000000000',
       expectedSwapOutputAmount: '5000000',
       expectedMinSwapOutputAmount: '4950000',
+      expectedSwapInputAmountUsd: null,
+      expectedSwapOutputAmountUsd: null,
       slippageTolerancePercent: 1,
       fees: [],
       estimatedDurationSeconds: 660,
@@ -154,10 +156,15 @@ describe('GET /third-party/swapkit/status/:id', () => {
       swapInputAmount: null,
       swapOutputAmount: null,
       refundAmount: null,
+      swapInputAmountUsd: null,
+      swapOutputAmountUsd: null,
+      refundAmountUsd: null,
       effectiveSlippagePercent: null,
       failureReason: null,
       depositFinalisedAt: null,
       completedAt: null,
+      estimatedSecondsRemaining: null,
+      dca: null,
       providerStatus: null,
     });
     expect(fetch).not.toHaveBeenCalled();
@@ -224,6 +231,50 @@ describe('GET /third-party/swapkit/status/:id', () => {
           protocol: 'THORCHAIN',
         },
       ],
+    });
+  });
+
+  describe('progress', () => {
+    const swappingSwap = {
+      ...completedSwap,
+      status: 'SWAPPING',
+      providerStatus: { status: 'pending', transient: { estimatedTimeToComplete: 79455 } },
+    };
+    const dcaColumns = {
+      dcaTotalChunks: 6,
+      dcaExecutedChunksCount: 4,
+      dcaRefundedChunksCount: 2,
+      dcaIntervalBlocks: 3,
+    };
+
+    it('reports the time remaining and the progress of a dca swap', async () => {
+      const res = await getStatus({ ...depositRequest, swap: { ...swappingSwap, ...dcaColumns } });
+
+      expect(res.body).toMatchObject({
+        estimatedSecondsRemaining: 79455,
+        dca: {
+          totalChunks: 6,
+          executedChunksCount: 4,
+          refundedChunksCount: 2,
+          intervalBlocks: 3,
+        },
+      });
+    });
+
+    it('reports no dca progress for a swap that is not a dca swap', async () => {
+      const res = await getStatus({ ...depositRequest, swap: swappingSwap });
+
+      expect(res.body.dca).toBeNull();
+    });
+
+    it('keeps the dca progress but no time remaining once the swap has finished', async () => {
+      const res = await getStatus({
+        ...depositRequest,
+        swap: { ...swappingSwap, ...dcaColumns, status: 'COMPLETED' },
+      });
+
+      expect(res.body.estimatedSecondsRemaining).toBeNull();
+      expect(res.body.dca).toMatchObject({ totalChunks: 6, executedChunksCount: 4 });
     });
   });
 

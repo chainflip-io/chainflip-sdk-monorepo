@@ -11,8 +11,9 @@ import { z } from 'zod';
 import env from '../env.js';
 import { SwapkitApiError, swapkitFetch } from './api.js';
 import { getSwapkitAssets, getSwapkitProviders, type SwapkitProvider } from './assets.js';
-import { getFeeUsdValue } from './fees.js';
-import { fromWholeUnits, toWholeUnits } from '../utils/amounts.js';
+import { toPriceMap, toUsdValue, type UsdPrices } from './prices.js';
+import logger from '../logger.js';
+import { toBaseUnits, toWholeUnits } from '../utils/amounts.js';
 import ServiceError from '../utils/ServiceError.js';
 
 export type SwapkitFee = {
@@ -29,6 +30,7 @@ type SwapkitQuoteRoute = {
   expectedBuyAmountMaxSlippage: string;
   fees: SwapkitFee[];
   estimatedTime?: { total?: number };
+  meta?: { assets?: { asset: string; price?: number }[] };
 };
 
 export const quoteParamsSchema = z.object({
@@ -82,25 +84,34 @@ export const toAssetAndChain = (asset: ChainflipAsset) => ({
   asset: assetConstants[asset].symbol,
 });
 
-const toRouteFees = (fees: SwapkitFee[]) =>
-  Promise.all(
-    fees.map(async (fee) => ({
-      type: fee.type,
-      asset: fee.asset,
-      amountWholeUnits: fee.amount,
-      amountUsd: await getFeeUsdValue(fee),
-    })),
-  );
+const toRouteFees = (fees: SwapkitFee[], prices: UsdPrices) =>
+  fees.map((fee) => ({
+    type: fee.type,
+    asset: fee.asset,
+    amountWholeUnits: fee.amount,
+    amountUsd: toUsdValue(fee.amount, prices.get(fee.asset.toLowerCase())),
+  }));
 
-const buildRoute = async (
+const buildRoute = (
   route: SwapkitQuoteRoute,
   srcAsset: ChainflipAsset,
   destAsset: ChainflipAsset,
   slippageTolerancePercent: number | undefined,
   providers: Map<string, SwapkitProvider>,
 ) => {
-  const srcDecimals = assetConstants[srcAsset].decimals;
-  const destDecimals = assetConstants[destAsset].decimals;
+  const expectedSwapInputAmount = toBaseUnits(route.sellAmount, srcAsset);
+  const expectedSwapOutputAmount = toBaseUnits(route.expectedBuyAmount, destAsset);
+  const expectedMinSwapOutputAmount = toBaseUnits(route.expectedBuyAmountMaxSlippage, destAsset);
+  if (!expectedSwapInputAmount || !expectedSwapOutputAmount || !expectedMinSwapOutputAmount) {
+    logger.warn('dropping swapkit route with an unreadable amount', {
+      routeId: route.routeId,
+      providers: route.providers,
+      sellAmount: route.sellAmount,
+      expectedBuyAmount: route.expectedBuyAmount,
+      expectedBuyAmountMaxSlippage: route.expectedBuyAmountMaxSlippage,
+    });
+    return null;
+  }
   const srcChain = assetConstants[srcAsset].chain;
 
   return {
@@ -112,15 +123,12 @@ const buildRoute = async (
     srcAsset: toAssetAndChain(srcAsset),
     destAsset: toAssetAndChain(destAsset),
     // swapkit can restate the sell amount, e.g. trimming a near-max bitcoin sell
-    expectedSwapInputAmount: fromWholeUnits(route.sellAmount, srcDecimals).toString(),
-    expectedSwapOutputAmount: fromWholeUnits(route.expectedBuyAmount, destDecimals).toString(),
-    expectedMinSwapOutputAmount: fromWholeUnits(
-      route.expectedBuyAmountMaxSlippage,
-      destDecimals,
-    ).toString(),
+    expectedSwapInputAmount,
+    expectedSwapOutputAmount,
+    expectedMinSwapOutputAmount,
     slippageTolerancePercent: slippageTolerancePercent ?? null,
     estimatedDurationSeconds: route.estimatedTime?.total ?? null,
-    fees: await toRouteFees(route.fees),
+    fees: toRouteFees(route.fees, toPriceMap(route.meta?.assets)),
   };
 };
 
@@ -157,13 +165,10 @@ export const quoteSwapkit = async ({
     throw error;
   }
 
-  return {
-    routes: await Promise.all(
-      quote.routes.map((route) =>
-        buildRoute(route, srcAsset, destAsset, slippageTolerancePercent, providers),
-      ),
-    ),
-  };
+  const routes = quote.routes.map((route) =>
+    buildRoute(route, srcAsset, destAsset, slippageTolerancePercent, providers),
+  );
+  return { routes: routes.filter((route) => route !== null) };
 };
 
 export const getSwapkitQuote = async (body: unknown) => {

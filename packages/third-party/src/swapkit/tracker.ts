@@ -1,15 +1,21 @@
-import {
-  type ChainflipAsset,
-  getInternalAsset,
-  type UncheckedAssetAndChain,
-} from '@chainflip/utils/chainflip';
+import { type ChainflipAsset } from '@chainflip/utils/chainflip';
 import { setTimeout as sleep } from 'timers/promises';
-import { SwapkitApiError, swapkitFetch } from './api.js';
 import { getSwapkitAssets } from './assets.js';
-import { getFeeUsdValue } from './fees.js';
+import { fetchUsdPrices, toUsdValue, toUsdValueOfBaseUnits, type UsdPrices } from './prices.js';
+import {
+  fetchTrack,
+  getTxTrackBody,
+  isForeignTransaction,
+  getDcaProgress,
+  isDcaInProgress,
+  type SwapkitTrackedFee,
+  type SwapkitTrackLeg,
+  type SwapkitTrackResponse,
+  toChainflipAsset,
+  toDate,
+} from './track.js';
 import logger, { inspectError } from '../logger.js';
 import prisma, {
-  type Chain,
   Prisma,
   type ThirdPartySwap,
   type ThirdPartySwapFeeType,
@@ -24,59 +30,7 @@ const MAX_POLL_INTERVAL_MS = ONE_HOUR_MS;
 const DEPOSIT_GRACE_MS = ONE_HOUR_MS;
 const MAX_TRACKING_MS = 7 * 24 * ONE_HOUR_MS;
 
-type SwapkitTrackStatus =
-  | 'not_started'
-  | 'pending'
-  | 'swapping'
-  | 'completed'
-  | 'refunded'
-  | 'unknown'
-  | 'failed';
-
-type SwapkitTrackLeg = {
-  status?: SwapkitTrackStatus;
-  trackingStatus?: string;
-  hash?: string;
-  toAsset?: string;
-  toAmount?: string;
-  finalisedAt?: number;
-  meta?: { refundReason?: string; failReason?: string };
-};
-
-type SwapkitTrackedFee = {
-  type: string;
-  asset: string;
-  amount: string;
-  amountBps?: number;
-  protocol?: string;
-};
-
-type SwapkitTrackResponse = {
-  status: SwapkitTrackStatus;
-  trackingStatus?: string;
-  hash?: string;
-  fromAmount?: string;
-  toAmount?: string;
-  finalisedAt?: number;
-  realizedSlippageBps?: number;
-  legs?: SwapkitTrackLeg[];
-  meta?: {
-    refundReason?: string;
-    failReason?: string;
-    fees?: SwapkitTrackedFee[];
-  };
-};
-
 type TrackedRequest = ThirdPartySwapRequest & { swap: ThirdPartySwap | null };
-
-const swapkitChainIds: Partial<Record<Chain, string>> = {
-  Bitcoin: 'bitcoin',
-  Solana: 'solana',
-  Ethereum: '1',
-  Arbitrum: '42161',
-  Bsc: '56',
-  Tron: '728126428',
-};
 
 const IN_PROGRESS_STATUSES: ThirdPartySwapStatus[] = ['PENDING', 'SWAPPING', 'UNKNOWN'];
 
@@ -121,21 +75,11 @@ const findRequestsToTrack = () => {
 const getTrackBody = (request: ThirdPartySwapRequest) => {
   const { routeId } = request;
   if (request.depositChannelId) return { depositChannelId: request.depositChannelId, routeId };
-  if (request.srcTxHash) {
-    return { hash: request.srcTxHash, chainId: swapkitChainIds[request.srcChain], routeId };
-  }
+  if (request.srcTxHash) return getTxTrackBody(request.srcChain, request.srcTxHash, routeId);
   return { depositAddress: request.depositAddress, routeId };
 };
 
-const track = async (request: ThirdPartySwapRequest) => {
-  try {
-    return await swapkitFetch<SwapkitTrackResponse>('/track', getTrackBody(request));
-  } catch (error) {
-    // swapkit answers 404 until it has indexed the transaction or a deposit into the channel
-    if (error instanceof SwapkitApiError && error.status === 404) return null;
-    throw error;
-  }
-};
+const track = (request: ThirdPartySwapRequest) => fetchTrack(getTrackBody(request));
 
 // legs that have not happened yet carry an all-zero placeholder hash
 const realHash = (hash: string | undefined) => (hash && !/^(0x)?0*$/i.test(hash) ? hash : null);
@@ -167,12 +111,6 @@ const toSwapStatus = (tracked: SwapkitTrackResponse): ThirdPartySwapStatus => {
   }
 };
 
-const toChainflipAsset = (chain: Chain, asset: string) =>
-  getInternalAsset({ chain, asset } as UncheckedAssetAndChain) as ChainflipAsset;
-
-const toDate = (unixSeconds: number | undefined) =>
-  unixSeconds && unixSeconds > 0 ? new Date(unixSeconds * 1000) : null;
-
 const getAffiliateFeeBps = (tracked: SwapkitTrackResponse) => {
   const fees = tracked.meta?.fees?.filter((fee) => fee.type === 'affiliate');
   if (!fees?.length) return null;
@@ -188,17 +126,23 @@ const feeTypes = new Map<string, ThirdPartySwapFeeType>([
   ['network', 'NETWORK'],
 ]);
 
-const toFeeRows = (fees: SwapkitTrackedFee[]) =>
-  Promise.all(
-    fees.map(async (fee) => ({
-      type: feeTypes.get(fee.type) ?? 'OTHER',
-      asset: fee.asset,
-      amountWholeUnits: fee.amount,
-      amountUsd: await getFeeUsdValue(fee),
-      amountBps: fee.amountBps ?? null,
-      protocol: fee.protocol ?? null,
-    })),
-  );
+const toFeeRows = (fees: SwapkitTrackedFee[], prices: UsdPrices) =>
+  fees.map((fee) => ({
+    type: feeTypes.get(fee.type) ?? 'OTHER',
+    asset: fee.asset,
+    amountWholeUnits: fee.amount,
+    amountUsd: toUsdValue(fee.amount, prices.get(fee.asset.toLowerCase())),
+    amountBps: fee.amountBps ?? null,
+    protocol: fee.protocol ?? null,
+  }));
+
+// swapkit stops reporting dca progress once the swap ends, so the last report can be some chunks
+// short. every chunk has run by then, so any not seen refunded is counted as executed
+const completeDcaProgress = (swap: ThirdPartySwap | null, status: ThirdPartySwapStatus) => {
+  if (status !== 'COMPLETED' && status !== 'PARTIALLY_REFUNDED') return undefined;
+  if (swap?.dcaTotalChunks == null) return undefined;
+  return { dcaExecutedChunksCount: swap.dcaTotalChunks - (swap.dcaRefundedChunksCount ?? 0) };
+};
 
 const buildSwapData = async (request: TrackedRequest, tracked: SwapkitTrackResponse) => {
   const srcAsset = toChainflipAsset(request.srcChain, request.srcAsset);
@@ -238,6 +182,7 @@ const buildSwapData = async (request: TrackedRequest, tracked: SwapkitTrackRespo
       tracked.legs?.map((leg) => leg.meta?.refundReason ?? leg.meta?.failReason).find(Boolean) ??
       null,
     providerStatus: tracked as Prisma.InputJsonValue,
+    ...(getDcaProgress(tracked) ?? completeDcaProgress(request.swap, status)),
     depositFinalisedAt:
       toDate(tracked.legs?.[0]?.finalisedAt) ?? request.swap?.depositFinalisedAt ?? null,
     completedAt: isCompleted
@@ -246,15 +191,58 @@ const buildSwapData = async (request: TrackedRequest, tracked: SwapkitTrackRespo
   };
 };
 
+type SwapData = Awaited<ReturnType<typeof buildSwapData>>;
+
+// findRequestsToTrack stops polling a swap once this holds, so it is true on exactly one poll
+const isComplete = ({ status, refundAmount }: SwapData) =>
+  !IN_PROGRESS_STATUSES.includes(status) &&
+  !((status === 'REFUNDED' || status === 'PARTIALLY_REFUNDED') && refundAmount === null);
+
+// non-critical, so continue if it fails
+const loadIdentifiersForPricing = async () => {
+  try {
+    return (await getSwapkitAssets()).identifiers;
+  } catch (error) {
+    logger.warn('failed to load swapkit assets to price a swap', { error: inspectError(error) });
+    return new Map<ChainflipAsset, string>();
+  }
+};
+
+const getCompletedSwapPrices = async (
+  request: TrackedRequest,
+  tracked: SwapkitTrackResponse,
+  data: SwapData,
+) => {
+  const srcAsset = toChainflipAsset(request.srcChain, request.srcAsset);
+  const destAsset = toChainflipAsset(request.destChain, request.destAsset);
+  const identifiers = await loadIdentifiersForPricing();
+  const srcId = identifiers.get(srcAsset) ?? '';
+  const destId = identifiers.get(destAsset) ?? '';
+  const feeAssets = tracked.meta?.fees?.map((fee) => fee.asset) ?? [];
+
+  const prices = await fetchUsdPrices([srcId, destId, ...feeAssets].filter(Boolean));
+  const srcPrice = prices.get(srcId.toLowerCase());
+  const destPrice = prices.get(destId.toLowerCase());
+
+  return {
+    prices,
+    usd: {
+      swapInputAmountUsd:
+        Number(tracked.meta?.amountInUsd) ||
+        toUsdValueOfBaseUnits(data.swapInputAmount, srcAsset, srcPrice),
+      swapOutputAmountUsd: toUsdValueOfBaseUnits(data.swapOutputAmount, destAsset, destPrice),
+      refundAmountUsd: toUsdValueOfBaseUnits(data.refundAmount, srcAsset, srcPrice),
+    },
+  };
+};
+
 const schedules = new Map<string, { nextPollAt: number; interval: number }>();
 
 const isDue = (request: TrackedRequest, now: number) =>
   (schedules.get(request.id)?.nextPollAt ?? 0) <= now;
 
-// every request is polled on each tick for an hour after it is created or its funds are first
-// seen, then the interval doubles on each poll
-const scheduleNextPoll = (request: TrackedRequest, now: number, fundsSeen: boolean) => {
-  const activeSince = fundsSeen
+const scheduleNextPoll = (request: TrackedRequest, now: number, isActive: boolean) => {
+  const activeSince = isActive
     ? now
     : Math.max(request.createdAt.getTime(), request.swap?.createdAt.getTime() ?? 0);
   const previousInterval = schedules.get(request.id)?.interval ?? POLL_INTERVAL_MS;
@@ -273,6 +261,23 @@ const forgetFinishedRequests = (requests: TrackedRequest[]) => {
   }
 };
 
+const rejectSubmittedTx = async (
+  swapRequestId: string,
+  srcTxHash: string,
+  tracked: SwapkitTrackResponse,
+) => {
+  logger.warn('cleared a submitted transaction that does not belong to its swap request', {
+    swapRequestId,
+    srcTxHash,
+    fromAddress: tracked.fromAddress,
+    fromAsset: tracked.fromAsset,
+  });
+  await prisma.thirdPartySwapRequest.updateMany({
+    where: { id: swapRequestId, srcTxHash, swap: { is: null } },
+    data: { srcTxHash: null },
+  });
+};
+
 const trackRequest = async (request: TrackedRequest) => {
   const tracked = await track(request);
   const trackedHash = request.depositChannelId ? null : request.srcTxHash;
@@ -280,21 +285,30 @@ const trackRequest = async (request: TrackedRequest) => {
 
   if (!tracked || !txRef) return false;
 
+  if (trackedHash && !request.swap && (await isForeignTransaction(request, tracked))) {
+    await rejectSubmittedTx(request.id, trackedHash, tracked);
+    return false;
+  }
+
   const data = await buildSwapData(request, tracked);
+  const { prices, usd } = isComplete(data)
+    ? await getCompletedSwapPrices(request, tracked, data)
+    : { prices: new Map<string, number>(), usd: {} };
   // swapkit leaves fees out until some have settled, so an absent list keeps the stored ones
-  const fees = tracked.meta?.fees && (await toFeeRows(tracked.meta.fees));
+  const fees = tracked.meta?.fees && toFeeRows(tracked.meta.fees, prices);
   await prisma.thirdPartySwap.upsert({
     where: { swapRequestId: request.id },
     create: {
       ...data,
+      ...usd,
       swapRequestId: request.id,
       srcChain: request.srcChain,
       txRef,
       fees: fees && { create: fees },
     },
-    update: { ...data, fees: fees && { deleteMany: {}, create: fees } },
+    update: { ...data, ...usd, fees: fees && { deleteMany: {}, create: fees } },
   });
-  return !request.swap;
+  return !request.swap || isDcaInProgress(tracked);
 };
 
 export const trackSwapkitSwaps = async (now = Date.now()) => {
@@ -303,10 +317,9 @@ export const trackSwapkitSwaps = async (now = Date.now()) => {
 
   for (const request of requests.filter((r) => isDue(r, now))) {
     try {
-      const fundsSeen = await trackRequest(request);
-      scheduleNextPoll(request, now, fundsSeen);
+      const isActive = await trackRequest(request);
+      scheduleNextPoll(request, now, isActive);
     } catch (error) {
-      // a failure can be specific to one request, so stopping here would starve every later one
       logger.error('failed to track swapkit swap', {
         swapRequestId: request.id,
         error: inspectError(error),

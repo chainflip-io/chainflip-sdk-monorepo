@@ -6,9 +6,10 @@ import {
 import { z } from 'zod';
 import env from '../env.js';
 import logger from '../logger.js';
-import prisma, { type Chain, type Prisma } from '../prisma.js';
+import prisma, { type Chain, Prisma } from '../prisma.js';
 import { SwapkitApiError, swapkitFetch, toServiceError } from './api.js';
 import { getSwapkitAssets } from './assets.js';
+import { fetchUsdPrices, toPriceMap, toUsdValue } from './prices.js';
 import {
   quoteParamsSchema,
   quoteSwapkit,
@@ -16,7 +17,7 @@ import {
   toQuoteParams,
   usesDepositChannel,
 } from './quote.js';
-import { fromWholeUnits } from '../utils/amounts.js';
+import { toBaseUnits as toBaseUnitsOrNull } from '../utils/amounts.js';
 import ServiceError from '../utils/ServiceError.js';
 
 const WALLET_SWAP_REQUEST_TTL_MS = 60 * 60_000;
@@ -42,6 +43,7 @@ type SwapkitSwapResponse = {
     depositAddress?: string;
     providerDepositChannelId?: string;
     depositChannelExpiration?: number;
+    assets?: { asset: string; price?: number }[];
   };
 };
 
@@ -180,8 +182,11 @@ const getProviderChannel = (swap: SwapkitSwapResponse, isDepositChannel: boolean
   };
 };
 
-const toBaseUnits = (amount: string, asset: ChainflipAsset) =>
-  fromWholeUnits(amount, assetConstants[asset].decimals).toString();
+const toBaseUnits = (amount: string, asset: ChainflipAsset) => {
+  const baseUnits = toBaseUnitsOrNull(amount, asset);
+  if (baseUnits === null) throw ServiceError.unavailable('SwapKit returned an unreadable amount');
+  return baseUnits;
+};
 
 const assertSwapMatchesRequest = async (swap: SwapkitSwapResponse, request: SwapRequest) => {
   const { identifiers } = await getSwapkitAssets();
@@ -212,6 +217,23 @@ const assertPayoutFloor = (swap: SwapkitSwapResponse, request: SwapRequest) => {
     });
     throw priceMovedError();
   }
+};
+
+const getExpectedUsdValues = async (swap: SwapkitSwapResponse) => {
+  const prices = toPriceMap(swap.meta?.assets);
+  const unpriced = [swap.sellAsset, swap.buyAsset].filter((id) => !prices.has(id.toLowerCase()));
+  for (const [id, price] of await fetchUsdPrices(unpriced)) prices.set(id, price);
+
+  return {
+    expectedSwapInputAmountUsd: toUsdValue(
+      swap.sellAmount,
+      prices.get(swap.sellAsset.toLowerCase()),
+    ),
+    expectedSwapOutputAmountUsd: toUsdValue(
+      swap.expectedBuyAmount,
+      prices.get(swap.buyAsset.toLowerCase()),
+    ),
+  };
 };
 
 const assertRequestCanBeUpdated = async (swapRequestId: string) => {
@@ -305,6 +327,7 @@ export const requestSwapkitSwap = async (body: unknown) => {
     estimatedDurationSeconds:
       estimatedDurationSeconds === undefined ? null : Math.round(estimatedDurationSeconds),
     expiresAt: channel.expiresAt ?? new Date(Date.now() + fallbackTtlMs),
+    ...(await getExpectedUsdValues(swap)),
   } as const;
 
   const swapRequestId = request.swapRequestId
@@ -338,6 +361,28 @@ const isValidTxHash = (chain: Chain, hash: string) => {
 
 const txRequestSchema = z.object({ txHash: z.string().trim() });
 
+const isUniqueViolation = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+
+const claimTransaction = async (swapRequestId: string, txHash: string) => {
+  try {
+    const { count } = await prisma.thirdPartySwapRequest.updateMany({
+      where: {
+        id: swapRequestId,
+        OR: [{ srcTxHash: null, swap: { is: null } }, { srcTxHash: txHash }],
+      },
+      data: { srcTxHash: txHash },
+    });
+    return count > 0;
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    throw ServiceError.conflict(
+      'This transaction was already submitted for another swap',
+      'txUsedElsewhere',
+    );
+  }
+};
+
 export const submitSwapkitTx = async (swapRequestId: string, body: unknown) => {
   const parsed = txRequestSchema.safeParse(body);
   if (!parsed.success) throw ServiceError.badRequest(z.prettifyError(parsed.error));
@@ -358,15 +403,7 @@ export const submitSwapkitTx = async (swapRequestId: string, body: unknown) => {
   if (!isValidTxHash(swapRequest.srcChain, txHash)) {
     throw ServiceError.badRequest(`invalid ${swapRequest.srcChain} transaction hash`);
   }
-
-  const { count } = await prisma.thirdPartySwapRequest.updateMany({
-    where: {
-      id: swapRequestId,
-      OR: [{ srcTxHash: null, swap: { is: null } }, { srcTxHash: txHash }],
-    },
-    data: { srcTxHash: txHash },
-  });
-  if (count === 0) {
+  if (!(await claimTransaction(swapRequestId, txHash))) {
     throw ServiceError.conflict(
       'A different transaction was already submitted or seen for this swap',
       'txAlreadySubmitted',

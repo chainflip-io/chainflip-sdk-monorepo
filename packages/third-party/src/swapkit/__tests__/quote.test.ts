@@ -42,25 +42,17 @@ const quoteRoute = {
     { type: 'outbound', amount: '3', asset: 'THOR.RUNE' },
   ],
   estimatedTime: { total: 660 },
-};
-
-const NATIVE_TOKEN_ADDRESS = '0x0000000000000000000000000000000000000000';
-
-const tokenPrices = {
-  data: {
-    tokenPrices: [
-      { chainId: 'btc', address: NATIVE_TOKEN_ADDRESS, usdPrice: 50000 },
-      { chainId: 'evm-1', address: NATIVE_TOKEN_ADDRESS, usdPrice: 2000 },
+  meta: {
+    assets: [
+      { asset: 'ETH.ETH', price: 2000 },
+      { asset: 'BTC.BTC', price: 50000 },
     ],
   },
 };
 
 type MockResponse = { status?: number; body: unknown };
 
-const mockSwapkit = (
-  quote: () => MockResponse = () => ({ body: { routes: [quoteRoute] } }),
-  prices: MockResponse = { body: tokenPrices },
-) => {
+const mockSwapkit = (quote: () => MockResponse = () => ({ body: { routes: [quoteRoute] } })) => {
   const calls: { path: string; body: Record<string, unknown> | undefined }[] = [];
   const respond = ({ status = 200, body }: MockResponse) =>
     new Response(JSON.stringify(body), { status });
@@ -75,7 +67,6 @@ const mockSwapkit = (
         return respond({ body: [{ provider: 'NEAR', displayName: 'NEAR Intents' }] });
       }
       if (path === '/v3/quote') return respond(quote());
-      if (path === '/graphql') return respond(prices);
       return respond({ status: 404, body: {} });
     }),
   );
@@ -193,10 +184,25 @@ describe('POST /third-party/swapkit/quote', () => {
     });
   });
 
-  it('leaves fees unvalued when chainflip prices are unavailable', async () => {
-    const calls = mockSwapkit(undefined, { status: 503, body: {} });
+  it('drops a route with an unreadable amount and returns the rest', async () => {
+    mockSwapkit(() => ({
+      body: {
+        routes: [
+          { ...quoteRoute, routeId: 'route-bad', expectedBuyAmountMaxSlippage: '1e-7' },
+          quoteRoute,
+        ],
+      },
+    }));
 
-    await postQuote(ethToBtc);
+    const res = await postQuote(ethToBtc);
+
+    expect(res.status).toBe(200);
+    expect(res.body.routes.map((route: { routeId: string }) => route.routeId)).toEqual(['route-1']);
+  });
+
+  it('leaves fees unvalued when the route carries no prices, without looking them up', async () => {
+    const calls = mockSwapkit(() => ({ body: { routes: [{ ...quoteRoute, meta: undefined }] } }));
+
     const res = await postQuote(ethToBtc);
 
     expect(res.status).toBe(200);
@@ -205,7 +211,7 @@ describe('POST /third-party/swapkit/quote', () => {
       null,
       null,
     ]);
-    expect(calls.filter((c) => c.path === '/graphql')).toHaveLength(1);
+    expect(calls.filter((c) => c.path === '/price')).toHaveLength(0);
   });
 
   it('quotes bitcoin sells as a flexible plain transfer to a deposit channel', async () => {

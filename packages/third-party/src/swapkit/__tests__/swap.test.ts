@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/third-party';
 import request from 'supertest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -16,7 +17,10 @@ const prismaMock = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('../../prisma.js', () => ({ default: prismaMock }));
+vi.mock('../../prisma.js', async () => ({
+  default: prismaMock,
+  Prisma: (await import('@prisma/third-party')).Prisma,
+}));
 vi.mock('../../utils/exit.js', () => ({ handleExit: vi.fn() }));
 
 const SWAP_REQUEST_ID = '0199d0c4-6b1e-7a3c-9f0e-2a4b6c8d0e1f';
@@ -69,7 +73,8 @@ type MockResponse = { status?: number; body: unknown };
 const mockSwapkit = ({
   swap = () => ({ body: swapResponse }),
   quoteRoutes = [{ ...swapResponse, routeId: 'route-2', fees: [] }],
-}: { swap?: () => MockResponse; quoteRoutes?: object[] } = {}) => {
+  price = () => ({ status: 503, body: {} }),
+}: { swap?: () => MockResponse; quoteRoutes?: object[]; price?: () => MockResponse } = {}) => {
   const calls: { path: string; body: Record<string, unknown> | undefined }[] = [];
   const respond = ({ status = 200, body }: MockResponse) =>
     new Response(JSON.stringify(body), { status });
@@ -83,6 +88,7 @@ const mockSwapkit = ({
       if (path === '/providers') return respond({ body: [] });
       if (path === '/v3/quote') return respond({ body: { routes: quoteRoutes } });
       if (path === '/v3/swap') return respond(swap());
+      if (path === '/price') return respond(price());
       return respond({ status: 404, body: {} });
     }),
   );
@@ -179,6 +185,15 @@ describe('POST /third-party/swapkit/swap', () => {
     expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
   });
 
+  it('is unavailable when swapkit returns an unreadable amount', async () => {
+    mockSwapkit({ swap: () => ({ body: { ...swapResponse, expectedBuyAmount: '5e-2' } }) });
+
+    const res = await postSwap(walletSwap);
+
+    expect(res.status).toBe(503);
+    expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
+  });
+
   it('accepts swapkit identifiers in another letter case', async () => {
     mockSwapkit({ swap: () => ({ body: { ...swapResponse, sellAsset: 'eth.eth' } }) });
 
@@ -231,7 +246,62 @@ describe('POST /third-party/swapkit/swap', () => {
           depositAddress: null,
           estimatedDurationSeconds: null,
           expiresAt: expect.any(Date),
+          expectedSwapInputAmountUsd: null,
+          expectedSwapOutputAmountUsd: null,
         },
+      });
+    });
+
+    describe('usd values', () => {
+      const storedUsd = () => {
+        const { data } = prismaMock.thirdPartySwapRequest.create.mock.calls[0][0];
+        return [data.expectedSwapInputAmountUsd, data.expectedSwapOutputAmountUsd];
+      };
+
+      it('values the expected amounts at the prices swapkit returns with the swap', async () => {
+        const calls = mockSwapkit({
+          swap: () => ({
+            body: {
+              ...swapResponse,
+              meta: {
+                assets: [
+                  { asset: 'ETH.ETH', price: 2000 },
+                  { asset: 'BTC.BTC', price: 50000 },
+                ],
+              },
+            },
+          }),
+        });
+
+        await postSwap(walletSwap);
+
+        expect(storedUsd()).toEqual([3000, 2500]);
+        expect(calls.filter((c) => c.path === '/price')).toHaveLength(0);
+      });
+
+      it('looks up the prices the swap does not carry in one request', async () => {
+        const calls = mockSwapkit({
+          swap: () => ({
+            body: { ...swapResponse, meta: { assets: [{ asset: 'ETH.ETH', price: 2000 }] } },
+          }),
+          price: () => ({ body: [{ identifier: 'BTC.BTC', price_usd: 50000 }] }),
+        });
+
+        await postSwap(walletSwap);
+
+        expect(storedUsd()).toEqual([3000, 2500]);
+        expect(calls.filter((c) => c.path === '/price').map((c) => c.body)).toEqual([
+          { tokens: [{ identifier: 'BTC.BTC' }], metadata: false },
+        ]);
+      });
+
+      it('stores the swap without usd values when prices are unavailable', async () => {
+        mockSwapkit();
+
+        const res = await postSwap(walletSwap);
+
+        expect(res.status).toBe(200);
+        expect(storedUsd()).toEqual([null, null]);
       });
     });
 
@@ -627,6 +697,20 @@ describe('POST /third-party/swapkit/swap/:id/tx', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it('rejects a transaction submitted for another swap request', async () => {
+    prismaMock.thirdPartySwapRequest.updateMany.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed on srcTxHash', {
+        code: 'P2002',
+        clientVersion: 'test',
+      }),
+    );
+
+    const res = await postTx(TX_HASH);
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('txUsedElsewhere');
   });
 
   it('stores the transaction hash unless another one is stored', async () => {
