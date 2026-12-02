@@ -36,7 +36,7 @@ const schema = z.object({
   THIRD_PARTY_MAINTENANCE_MODE: optionalBoolean,
   THIRD_PARTY_SWAPKIT_API_URL: envVar.default('https://api.swapkit.dev'),
   // empty = the swapkit routes respond 503
-  THIRD_PARTY_SWAPKIT_API_KEY: envVar.default(''),
+  THIRD_PARTY_SWAPKIT_API_KEY: envVar.optional(),
   THIRD_PARTY_SWAPKIT_AFFILIATE_FEE_BPS: envVar
     .default('30')
     .transform(Number)
@@ -44,7 +44,7 @@ const schema = z.object({
   // polls swapkit for swap progress. run it on one replica, extra ones only duplicate the calls
   THIRD_PARTY_START_SWAPKIT_TRACKER: optionalBoolean,
   // prices fees in usd. the default is mainnet's, the only network that serves the routes
-  THIRD_PARTY_CACHE_SERVICE_URL: envVar.url().default('https://cache-service.chainflip.io/graphql'),
+  THIRD_PARTY_CACHE_SERVICE_URL: envVar,
   THIRD_PARTY_RATE_LIMIT_PER_MINUTE: envVar.default('120').transform(Number),
 });
 

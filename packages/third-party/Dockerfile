@@ -54,13 +54,15 @@ COPY --from=builder /app/packages/third-party/node_modules ./node_modules
 COPY --from=builder /app/packages/third-party/dist ./dist
 COPY --from=builder /app/packages/third-party/prisma ./prisma
 COPY --from=builder /app/packages/third-party/package.json /app/packages/third-party/prisma.config.ts ./
+COPY --from=builder /app/packages/third-party/.env.mainnet ./
 
 # numeric so that k8s `runAsNonRoot` can verify it
 USER 1000:1000
 
 EXPOSE 8080
 
-# node runs as PID 1 and handles SIGINT/SIGTERM itself (src/utils/exit.ts)
-# migrations: override the entrypoint, e.g. `docker run --entrypoint prisma <image> migrate deploy`
-# (in k8s: `command: ["prisma", "migrate", "deploy"]`)
-ENTRYPOINT ["node", "dist/packages/third-party/src/index.js"]
+# dotenvx runs as PID 1 and forwards SIGINT/SIGTERM to node, which shuts down in src/utils/exit.ts
+# migrations: override the entrypoint, e.g.
+# `docker run --entrypoint dotenvx <image> run -- prisma migrate deploy`
+# (in k8s: `command: ["dotenvx", "run", "--", "prisma", "migrate", "deploy"]`)
+ENTRYPOINT ["dotenvx", "run", "--", "node", "dist/packages/third-party/src/index.js"]
