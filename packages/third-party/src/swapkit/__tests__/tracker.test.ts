@@ -14,7 +14,6 @@ const prismaMock = vi.hoisted(() => ({
 vi.mock('../../prisma.js', () => ({ default: prismaMock }));
 
 const SRC_TX_HASH = `0x${'ab'.repeat(32)}`;
-const SRC_ADDRESS = `0x${'Ab'.repeat(20)}`;
 const PLACEHOLDER_HASH = `0x${'0'.repeat(64)}`;
 const DEPOSIT_HASH = 'c'.repeat(64);
 const NOW = new Date('2026-11-30T12:00:00Z');
@@ -24,7 +23,6 @@ const minutesAgo = (minutes: number) => secondsAgo(minutes * 60);
 const tokens = [
   { chain: 'ETH', ticker: 'ETH', identifier: 'ETH.ETH', decimals: 18 },
   { chain: 'BTC', ticker: 'BTC', identifier: 'BTC.BTC', decimals: 8 },
-  { chain: 'TRON', ticker: 'TRX', identifier: 'TRON.TRX', decimals: 6 },
 ];
 
 const walletRequest = {
@@ -37,7 +35,6 @@ const walletRequest = {
   destChain: 'Bitcoin',
   destAsset: 'BTC',
   depositChannelId: null,
-  srcAddress: SRC_ADDRESS,
   depositAddress: null,
   srcTxHash: SRC_TX_HASH,
   createdAt: minutesAgo(5),
@@ -52,13 +49,10 @@ const depositRequest = {
   srcAsset: 'BTC',
   destChain: 'Ethereum',
   destAsset: 'ETH',
-  srcAddress: null,
   depositChannelId: 'near-channel-1',
   depositAddress: 'bc1qdeposit',
   srcTxHash: null,
 };
-
-const sentByRequester = { fromAddress: SRC_ADDRESS.toLowerCase(), fromAsset: 'ETH.ETH' };
 
 type MockResponse = { status?: number; body: unknown };
 
@@ -129,7 +123,7 @@ describe(`trackSwapkitSwaps`, () => {
     const tracked = {
       status: 'completed',
       hash: SRC_TX_HASH,
-      ...sentByRequester,
+      fromAsset: 'ETH.ETH',
       fromAmount: '1.5',
       toAsset: 'BTC.BTC',
       toAmount: '0.0501',
@@ -182,7 +176,6 @@ describe(`trackSwapkitSwaps`, () => {
     const trackedWithFees = (fees: object[]) => ({
       status: 'completed',
       hash: SRC_TX_HASH,
-      ...sentByRequester,
       meta: { fees },
     });
 
@@ -237,7 +230,7 @@ describe(`trackSwapkitSwaps`, () => {
     });
 
     it('keeps the stored fees while swapkit reports none', async () => {
-      mockTrack({ body: { status: 'swapping', hash: SRC_TX_HASH, ...sentByRequester } });
+      mockTrack({ body: { status: 'swapping', hash: SRC_TX_HASH } });
 
       await runTracker(walletRequest);
 
@@ -260,25 +253,28 @@ describe(`trackSwapkitSwaps`, () => {
     expect(prismaMock.thirdPartySwap.upsert).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['another sender', { ...sentByRequester, fromAddress: `0x${'cd'.repeat(20)}` }],
-    ['another asset', { ...sentByRequester, fromAsset: 'BTC.BTC' }],
-    ['an unreported sender', { fromAsset: 'ETH.ETH' }],
-  ])('records nothing for a submitted transaction with %s', async (_, sender) => {
-    mockTrack({ body: { status: 'completed', hash: SRC_TX_HASH, ...sender } });
-
-    await runTracker(walletRequest);
-
-    expect(prismaMock.thirdPartySwap.upsert).not.toHaveBeenCalled();
-  });
-
-  it('clears a submitted transaction sent from another address', async () => {
+  it('records a submitted transaction sent from another address, as a contract wallet does', async () => {
     mockTrack({
-      body: { status: 'completed', hash: SRC_TX_HASH, ...sentByRequester, fromAddress: '0xother' },
+      body: {
+        status: 'completed',
+        hash: SRC_TX_HASH,
+        fromAddress: '0xbundler',
+        fromAsset: 'ETH.ETH',
+      },
     });
 
     await runTracker(walletRequest);
 
+    expect(upsertedSwap()).toBeDefined();
+    expect(prismaMock.thirdPartySwapRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('clears a submitted transaction of another asset', async () => {
+    mockTrack({ body: { status: 'completed', hash: SRC_TX_HASH, fromAsset: 'BTC.BTC' } });
+
+    await runTracker(walletRequest);
+
+    expect(prismaMock.thirdPartySwap.upsert).not.toHaveBeenCalled();
     expect(prismaMock.thirdPartySwapRequest.updateMany).toHaveBeenCalledWith({
       where: { id: 'wallet-request', srcTxHash: SRC_TX_HASH, swap: { is: null } },
       data: { srcTxHash: null },
@@ -290,7 +286,6 @@ describe(`trackSwapkitSwaps`, () => {
       body: {
         status: 'completed',
         hash: SRC_TX_HASH,
-        ...sentByRequester,
         legs: [{ status: 'completed', hash: SRC_TX_HASH, finalisedAt: 1_795_000_000 }],
       },
     });
@@ -299,36 +294,6 @@ describe(`trackSwapkitSwaps`, () => {
 
     expect(prismaMock.thirdPartySwap.upsert).not.toHaveBeenCalled();
     expect(prismaMock.thirdPartySwapRequest.updateMany).toHaveBeenCalled();
-  });
-
-  it('keeps a submitted transaction while swapkit does not report its sender', async () => {
-    mockTrack({ body: { status: 'pending', hash: SRC_TX_HASH, fromAsset: 'ETH.ETH' } });
-
-    await runTracker(walletRequest);
-
-    expect(prismaMock.thirdPartySwapRequest.updateMany).not.toHaveBeenCalled();
-  });
-
-  it('matches a tron sender reported in hex to its base58 address', async () => {
-    const base58 = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
-    mockTrack({
-      body: {
-        status: 'completed',
-        hash: 'ab'.repeat(32),
-        fromAddress: '41a614f803b6fd780986a42c78ec9c7f77e6ded13c',
-        fromAsset: 'TRON.TRX',
-      },
-    });
-
-    await runTracker({
-      ...walletRequest,
-      srcChain: 'Tron',
-      srcAsset: 'TRX',
-      srcAddress: base58,
-      srcTxHash: 'ab'.repeat(32),
-    });
-
-    expect(upsertedSwap()).toBeDefined();
   });
 
   it('keeps tracking a recorded swap without checking its sender again', async () => {
@@ -403,7 +368,6 @@ describe(`trackSwapkitSwaps`, () => {
         status: 'pending',
         hash: SRC_TX_HASH,
         trackingStatus: 'outbound',
-        ...sentByRequester,
       },
     });
 

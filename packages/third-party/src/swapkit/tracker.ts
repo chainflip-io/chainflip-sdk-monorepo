@@ -2,9 +2,9 @@ import { setTimeout as sleep } from 'timers/promises';
 import { getSwapkitAssets } from './assets.js';
 import { getFeeUsdValue } from './fees.js';
 import {
-  compareSender,
   fetchTrack,
   getTxTrackBody,
+  isForeignTransaction,
   type SwapkitTrackedFee,
   type SwapkitTrackLeg,
   type SwapkitTrackResponse,
@@ -232,10 +232,9 @@ const trackRequest = async (request: TrackedRequest) => {
 
   if (!tracked || !txRef) return false;
 
-  if (trackedHash && !request.swap) {
-    const sender = await compareSender(request, tracked);
-    if (sender === 'differs') await rejectSubmittedTx(request.id, trackedHash, tracked);
-    if (sender !== 'matches') return false;
+  if (trackedHash && !request.swap && (await isForeignTransaction(request, tracked))) {
+    await rejectSubmittedTx(request.id, trackedHash, tracked);
+    return false;
   }
 
   const data = await buildSwapData(request, tracked);
