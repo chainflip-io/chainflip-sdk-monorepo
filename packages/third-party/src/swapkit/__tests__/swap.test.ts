@@ -13,6 +13,7 @@ const prismaMock = vi.hoisted(() => ({
     create: vi.fn(),
     updateMany: vi.fn(),
     findUnique: vi.fn(),
+    findFirst: vi.fn(),
   },
 }));
 
@@ -176,6 +177,15 @@ describe('POST /third-party/swapkit/swap', () => {
 
     expect(res.status).toBe(409);
     expect(res.body.error).toBe('priceMoved');
+    expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('is unavailable when swapkit returns an unreadable amount', async () => {
+    mockSwapkit({ swap: () => ({ body: { ...swapResponse, expectedBuyAmount: '5e-2' } }) });
+
+    const res = await postSwap(walletSwap);
+
+    expect(res.status).toBe(503);
     expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
   });
 
@@ -623,10 +633,21 @@ describe('POST /third-party/swapkit/swap/:id/tx', () => {
     prismaMock.$queryRaw.mockResolvedValue([]);
     prismaMock.thirdPartySwapRequest.findUnique.mockReset().mockResolvedValue(walletRequest);
     prismaMock.thirdPartySwapRequest.updateMany.mockReset().mockResolvedValue({ count: 1 });
+    prismaMock.thirdPartySwapRequest.findFirst.mockReset().mockResolvedValue(null);
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it('rejects a transaction submitted for another swap request', async () => {
+    prismaMock.thirdPartySwapRequest.findFirst.mockResolvedValue({ id: 'other-request' });
+
+    const res = await postTx(TX_HASH);
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('txUsedElsewhere');
+    expect(prismaMock.thirdPartySwapRequest.updateMany).not.toHaveBeenCalled();
   });
 
   it('stores the transaction hash unless another one is stored', async () => {

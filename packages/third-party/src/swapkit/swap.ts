@@ -16,7 +16,7 @@ import {
   toQuoteParams,
   usesDepositChannel,
 } from './quote.js';
-import { fromWholeUnits } from '../utils/amounts.js';
+import { toBaseUnits as toBaseUnitsOrNull } from '../utils/amounts.js';
 import ServiceError from '../utils/ServiceError.js';
 
 const WALLET_SWAP_REQUEST_TTL_MS = 60 * 60_000;
@@ -180,8 +180,11 @@ const getProviderChannel = (swap: SwapkitSwapResponse, isDepositChannel: boolean
   };
 };
 
-const toBaseUnits = (amount: string, asset: ChainflipAsset) =>
-  fromWholeUnits(amount, assetConstants[asset].decimals).toString();
+const toBaseUnits = (amount: string, asset: ChainflipAsset) => {
+  const baseUnits = toBaseUnitsOrNull(amount, asset);
+  if (baseUnits === null) throw ServiceError.unavailable('SwapKit returned an unreadable amount');
+  return baseUnits;
+};
 
 const assertSwapMatchesRequest = async (swap: SwapkitSwapResponse, request: SwapRequest) => {
   const { identifiers } = await getSwapkitAssets();
@@ -338,6 +341,19 @@ const isValidTxHash = (chain: Chain, hash: string) => {
 
 const txRequestSchema = z.object({ txHash: z.string().trim() });
 
+const assertTxNotUsedElsewhere = async (swapRequestId: string, txHash: string) => {
+  const other = await prisma.thirdPartySwapRequest.findFirst({
+    where: { provider: 'SWAPKIT', srcTxHash: txHash, id: { not: swapRequestId } },
+    select: { id: true },
+  });
+  if (other) {
+    throw ServiceError.conflict(
+      'This transaction was already submitted for another swap',
+      'txUsedElsewhere',
+    );
+  }
+};
+
 export const submitSwapkitTx = async (swapRequestId: string, body: unknown) => {
   const parsed = txRequestSchema.safeParse(body);
   if (!parsed.success) throw ServiceError.badRequest(z.prettifyError(parsed.error));
@@ -358,6 +374,7 @@ export const submitSwapkitTx = async (swapRequestId: string, body: unknown) => {
   if (!isValidTxHash(swapRequest.srcChain, txHash)) {
     throw ServiceError.badRequest(`invalid ${swapRequest.srcChain} transaction hash`);
   }
+  await assertTxNotUsedElsewhere(swapRequestId, txHash);
 
   const { count } = await prisma.thirdPartySwapRequest.updateMany({
     where: {

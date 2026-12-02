@@ -193,6 +193,22 @@ describe('POST /third-party/swapkit/quote', () => {
     });
   });
 
+  it('drops a route with an unreadable amount and returns the rest', async () => {
+    mockSwapkit(() => ({
+      body: {
+        routes: [
+          { ...quoteRoute, routeId: 'route-bad', expectedBuyAmountMaxSlippage: '1e-7' },
+          quoteRoute,
+        ],
+      },
+    }));
+
+    const res = await postQuote(ethToBtc);
+
+    expect(res.status).toBe(200);
+    expect(res.body.routes.map((route: { routeId: string }) => route.routeId)).toEqual(['route-1']);
+  });
+
   it('leaves fees unvalued when chainflip prices are unavailable', async () => {
     const calls = mockSwapkit(undefined, { status: 503, body: {} });
 
