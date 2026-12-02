@@ -136,6 +136,14 @@ const toFeeRows = (fees: SwapkitTrackedFee[], prices: UsdPrices) =>
     protocol: fee.protocol ?? null,
   }));
 
+// swapkit stops reporting dca progress once the swap ends, so the last report can be some chunks
+// short. every chunk has run by then, so any not seen refunded is counted as executed
+const completeDcaProgress = (swap: ThirdPartySwap | null, status: ThirdPartySwapStatus) => {
+  if (status !== 'COMPLETED' && status !== 'PARTIALLY_REFUNDED') return undefined;
+  if (swap?.dcaTotalChunks == null) return undefined;
+  return { dcaExecutedChunksCount: swap.dcaTotalChunks - (swap.dcaRefundedChunksCount ?? 0) };
+};
+
 const buildSwapData = async (request: TrackedRequest, tracked: SwapkitTrackResponse) => {
   const srcAsset = toChainflipAsset(request.srcChain, request.srcAsset);
   const destAsset = toChainflipAsset(request.destChain, request.destAsset);
@@ -174,8 +182,7 @@ const buildSwapData = async (request: TrackedRequest, tracked: SwapkitTrackRespo
       tracked.legs?.map((leg) => leg.meta?.refundReason ?? leg.meta?.failReason).find(Boolean) ??
       null,
     providerStatus: tracked as Prisma.InputJsonValue,
-    // swapkit stops reporting dca progress once the swap ends, so the last report is kept
-    ...getDcaProgress(tracked),
+    ...(getDcaProgress(tracked) ?? completeDcaProgress(request.swap, status)),
     depositFinalisedAt:
       toDate(tracked.legs?.[0]?.finalisedAt) ?? request.swap?.depositFinalisedAt ?? null,
     completedAt: isCompleted

@@ -702,12 +702,44 @@ describe(`trackSwapkitSwaps`, () => {
         });
       });
 
-      it('keeps its stored progress once swapkit stops reporting it', async () => {
-        mockTrack({ body: { status: 'completed', hash: DEPOSIT_HASH } });
+      describe('once swapkit stops reporting its progress', () => {
+        const lastSeen = {
+          ...longRunningSwap,
+          swap: {
+            ...longRunningSwap.swap,
+            dcaTotalChunks: 100,
+            dcaExecutedChunksCount: 97,
+            dcaRefundedChunksCount: 2,
+            dcaIntervalBlocks: 3,
+          },
+        };
 
-        await runTracker(longRunningSwap);
+        it('counts the chunks not seen refunded as executed when it completes', async () => {
+          mockTrack({ body: { status: 'completed', hash: DEPOSIT_HASH } });
 
-        expect(upsertedSwap().update).not.toHaveProperty('dcaTotalChunks');
+          await runTracker(lastSeen);
+
+          expect(upsertedSwap().update).toMatchObject({ dcaExecutedChunksCount: 98 });
+          expect(upsertedSwap().update).not.toHaveProperty('dcaRefundedChunksCount');
+        });
+
+        it('does the same when it completes with a partial refund', async () => {
+          mockTrack({
+            body: { status: 'completed', trackingStatus: 'partially_refunded', hash: DEPOSIT_HASH },
+          });
+
+          await runTracker(lastSeen);
+
+          expect(upsertedSwap().update).toMatchObject({ dcaExecutedChunksCount: 98 });
+        });
+
+        it('keeps the stored counts while it is still in progress', async () => {
+          mockTrack({ body: { status: 'pending', hash: DEPOSIT_HASH } });
+
+          await runTracker(lastSeen);
+
+          expect(upsertedSwap().update).not.toHaveProperty('dcaExecutedChunksCount');
+        });
       });
 
       it('is polled on every tick while chunks remain', async () => {
