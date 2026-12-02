@@ -36,7 +36,7 @@ const schema = z.object({
   THIRD_PARTY_MAINTENANCE_MODE: optionalBoolean,
   THIRD_PARTY_SWAPKIT_API_URL: envVar.default('https://api.swapkit.dev'),
   // empty = the swapkit routes respond 503
-  THIRD_PARTY_SWAPKIT_API_KEY: envVar.default(''),
+  THIRD_PARTY_SWAPKIT_API_KEY: envVar.optional(),
   THIRD_PARTY_SWAPKIT_AFFILIATE_FEE_BPS: envVar
     .default('30')
     .transform(Number)
