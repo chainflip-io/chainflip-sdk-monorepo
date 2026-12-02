@@ -44,7 +44,7 @@ const schema = z.object({
   // polls swapkit for swap progress. run it on one replica, extra ones only duplicate the calls
   THIRD_PARTY_START_SWAPKIT_TRACKER: optionalBoolean,
   // prices fees in usd. the default is mainnet's, the only network that serves the routes
-  THIRD_PARTY_CACHE_SERVICE_URL: envVar,
+  THIRD_PARTY_CACHE_SERVICE_URL: envVar.url().default('https://cache-service.chainflip.io/graphql'),
   THIRD_PARTY_RATE_LIMIT_PER_MINUTE: envVar.default('120').transform(Number),
 });
 
