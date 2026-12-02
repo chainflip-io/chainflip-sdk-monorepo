@@ -45,10 +45,14 @@ const args = yargs(process.argv)
 
 const currentBranch = (await execAsync('git branch --show-current')).stdout.trim();
 
-const releaseVersion = /^release\/(\d+\.\d+)/.exec(currentBranch)?.[1];
+// third-party is versioned separately and released from its own branches
+const releaseBranch =
+  args.package === 'third-party' ? /^release\/third-party\/(\d+\.\d+)/ : /^release\/(\d+\.\d+)/;
+
+const releaseVersion = releaseBranch.exec(currentBranch)?.[1];
 
 if (!releaseVersion) {
-  console.error('please switch to a release branch');
+  console.error('please switch to a release branch for this package');
   process.exit(1);
 }
 
