@@ -467,18 +467,10 @@ describe(`trackSwapkitSwaps`, () => {
   });
 
   it.each([
-    ['rate limits', { status: 429, body: { error: 'rateLimitExceeded' } }],
+    ['rejects', { status: 400, body: { error: 'unsupportedChainId' } }],
     ['fails', { status: 502, body: { error: 'upstreamDependencyFailed' } }],
-  ])('stops the batch when swapkit %s', async (_, response) => {
+  ])('moves on from a request that swapkit %s', async (_, response) => {
     const trackBodies = mockTrack(response);
-
-    await runTracker(walletRequest, depositRequest);
-
-    expect(trackBodies).toHaveLength(1);
-  });
-
-  it('moves on from a request that swapkit rejects', async () => {
-    const trackBodies = mockTrack({ status: 400, body: { error: 'unsupportedChainId' } });
 
     await runTracker(walletRequest, depositRequest);
 

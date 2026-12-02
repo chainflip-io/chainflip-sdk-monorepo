@@ -17,7 +17,6 @@ import prisma, {
   type ThirdPartySwapStatus,
 } from '../prisma.js';
 import { toBaseUnits } from '../utils/amounts.js';
-import ServiceError from '../utils/ServiceError.js';
 
 const POLL_INTERVAL_MS = 5_000;
 const ONE_HOUR_MS = 60 * 60_000;
@@ -303,13 +302,7 @@ export const trackSwapkitSwaps = async (now = Date.now()) => {
       const fundsSeen = await trackRequest(request);
       scheduleNextPoll(request, now, fundsSeen);
     } catch (error) {
-      const isSwapkitUnavailable =
-        error instanceof ServiceError ||
-        (error instanceof SwapkitApiError && (error.status === 429 || error.status >= 500));
-      if (isSwapkitUnavailable) {
-        logger.warn('swapkit tracking paused until the next poll', { error: inspectError(error) });
-        return;
-      }
+      // a failure can be specific to one request, so stopping here would starve every later one
       logger.error('failed to track swapkit swap', {
         swapRequestId: request.id,
         error: inspectError(error),
