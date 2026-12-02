@@ -1,4 +1,4 @@
-// mirrors packages/swap/src/utils/ServiceError.ts so both services return errors in the same shape
+// mirrors packages/swap/src/utils/ServiceError.ts
 export default class ServiceError extends Error {
   static badRequest(message: string): ServiceError {
     return new ServiceError(message, 400);
@@ -20,6 +20,10 @@ export default class ServiceError extends Error {
     return new ServiceError(message, 503);
   }
 
+  static conflict(message: string, error: string): ServiceError {
+    return new ServiceError(message, 409, error);
+  }
+
   static tooManyRequests(message = 'Too many requests, please try again later'): ServiceError {
     return new ServiceError(message, 429);
   }
@@ -27,6 +31,7 @@ export default class ServiceError extends Error {
   constructor(
     message: string,
     readonly code: number,
+    readonly error?: string,
   ) {
     super(message);
 
@@ -34,6 +39,6 @@ export default class ServiceError extends Error {
   }
 
   toJSON() {
-    return { message: this.message };
+    return this.error ? { error: this.error, message: this.message } : { message: this.message };
   }
 }

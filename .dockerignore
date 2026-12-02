@@ -16,5 +16,6 @@ test-ledger
 dump.rdb
 
 **/.env
+**/.env.keys
 
 .DS_Store

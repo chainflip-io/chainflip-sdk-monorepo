@@ -25,7 +25,7 @@ const args = yargs(process.argv)
   .option('package', {
     demandOption: true,
     type: 'string',
-    choices: ['swap'] as const,
+    choices: ['swap', 'third-party'] as const,
     description: 'the package we want to tag',
   })
   .option('new-version', {
