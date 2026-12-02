@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import prisma, { type ThirdPartySwap, type ThirdPartySwapRequest } from '../prisma.js';
 import { getSwapkitProviders } from './assets.js';
+import { getEstimatedSecondsRemaining } from './track.js';
 import ServiceError from '../utils/ServiceError.js';
+
+const isInProgress = (swap: ThirdPartySwap | null) =>
+  swap?.status === 'PENDING' || swap?.status === 'SWAPPING' || swap?.status === 'UNKNOWN';
 
 const getStatus = (request: ThirdPartySwapRequest, swap: ThirdPartySwap | null) => {
   if (swap) return swap.status;
@@ -42,6 +46,8 @@ export const getSwapkitStatus = async (swapRequestId: string) => {
     expectedSwapInputAmount: request.expectedSwapInputAmount.toFixed(),
     expectedSwapOutputAmount: request.expectedSwapOutputAmount.toFixed(),
     expectedMinSwapOutputAmount: request.expectedMinSwapOutputAmount.toFixed(),
+    expectedSwapInputAmountUsd: request.expectedSwapInputAmountUsd?.toNumber() ?? null,
+    expectedSwapOutputAmountUsd: request.expectedSwapOutputAmountUsd?.toNumber() ?? null,
     slippageTolerancePercent: request.slippageTolerancePercent?.toNumber() ?? null,
     fees:
       swap?.fees.map((fee) => ({
@@ -57,10 +63,25 @@ export const getSwapkitStatus = async (swapRequestId: string) => {
     swapInputAmount: swap?.swapInputAmount?.toFixed() ?? null,
     swapOutputAmount: swap?.swapOutputAmount?.toFixed() ?? null,
     refundAmount: swap?.refundAmount?.toFixed() ?? null,
+    swapInputAmountUsd: swap?.swapInputAmountUsd?.toNumber() ?? null,
+    swapOutputAmountUsd: swap?.swapOutputAmountUsd?.toNumber() ?? null,
+    refundAmountUsd: swap?.refundAmountUsd?.toNumber() ?? null,
     effectiveSlippagePercent: swap?.effectiveSlippagePercent?.toFixed() ?? null,
     failureReason: swap?.failureReason ?? null,
     depositFinalisedAt: swap?.depositFinalisedAt?.toISOString() ?? null,
     completedAt: swap?.completedAt?.toISOString() ?? null,
+    estimatedSecondsRemaining: isInProgress(swap)
+      ? getEstimatedSecondsRemaining(swap?.providerStatus)
+      : null,
+    dca:
+      swap?.dcaTotalChunks == null
+        ? null
+        : {
+            totalChunks: swap.dcaTotalChunks,
+            executedChunksCount: swap.dcaExecutedChunksCount,
+            refundedChunksCount: swap.dcaRefundedChunksCount,
+            intervalBlocks: swap.dcaIntervalBlocks,
+          },
     providerStatus: swap?.providerStatus ?? null,
   };
 };

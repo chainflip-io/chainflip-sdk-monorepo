@@ -78,6 +78,8 @@ model ThirdPartySwapRequest {
   expectedSwapInputAmount     Decimal            @db.Decimal(30, 0)
   expectedSwapOutputAmount    Decimal            @db.Decimal(30, 0)
   expectedMinSwapOutputAmount Decimal            @db.Decimal(30, 0)
+  expectedSwapInputAmountUsd  Decimal?
+  expectedSwapOutputAmountUsd Decimal?
   slippageTolerancePercent    Decimal?
   affiliateFeeBps             Int
   depositChannelId            String?
@@ -111,10 +113,17 @@ model ThirdPartySwap {
   swapInputAmount          Decimal?              @db.Decimal(30, 0)
   swapOutputAmount         Decimal?              @db.Decimal(30, 0)
   refundAmount             Decimal?              @db.Decimal(30, 0)
+  swapInputAmountUsd       Decimal?
+  swapOutputAmountUsd      Decimal?
+  refundAmountUsd          Decimal?
   effectiveSlippagePercent Decimal?
   effectiveAffiliateFeeBps Int?
   failureReason            String?
   providerStatus           Json?
+  dcaTotalChunks           Int?
+  dcaExecutedChunksCount   Int?
+  dcaRefundedChunksCount   Int?
+  dcaIntervalBlocks        Int?
   depositFinalisedAt       DateTime?             @db.Timestamptz(3)
   completedAt              DateTime?             @db.Timestamptz(3)
   createdAt                DateTime              @default(now()) @db.Timestamptz(3)

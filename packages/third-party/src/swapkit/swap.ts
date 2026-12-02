@@ -9,6 +9,7 @@ import logger from '../logger.js';
 import prisma, { type Chain, type Prisma } from '../prisma.js';
 import { SwapkitApiError, swapkitFetch, toServiceError } from './api.js';
 import { getSwapkitAssets } from './assets.js';
+import { fetchUsdPrices, toPriceMap, toUsdValue } from './prices.js';
 import {
   quoteParamsSchema,
   quoteSwapkit,
@@ -42,6 +43,7 @@ type SwapkitSwapResponse = {
     depositAddress?: string;
     providerDepositChannelId?: string;
     depositChannelExpiration?: number;
+    assets?: { asset: string; price?: number }[];
   };
 };
 
@@ -217,6 +219,23 @@ const assertPayoutFloor = (swap: SwapkitSwapResponse, request: SwapRequest) => {
   }
 };
 
+const getExpectedUsdValues = async (swap: SwapkitSwapResponse) => {
+  const prices = toPriceMap(swap.meta?.assets);
+  const unpriced = [swap.sellAsset, swap.buyAsset].filter((id) => !prices.has(id.toLowerCase()));
+  for (const [id, price] of await fetchUsdPrices(unpriced)) prices.set(id, price);
+
+  return {
+    expectedSwapInputAmountUsd: toUsdValue(
+      swap.sellAmount,
+      prices.get(swap.sellAsset.toLowerCase()),
+    ),
+    expectedSwapOutputAmountUsd: toUsdValue(
+      swap.expectedBuyAmount,
+      prices.get(swap.buyAsset.toLowerCase()),
+    ),
+  };
+};
+
 const assertRequestCanBeUpdated = async (swapRequestId: string) => {
   const existing = await prisma.thirdPartySwapRequest.findUnique({
     where: { id: swapRequestId },
@@ -308,6 +327,7 @@ export const requestSwapkitSwap = async (body: unknown) => {
     estimatedDurationSeconds:
       estimatedDurationSeconds === undefined ? null : Math.round(estimatedDurationSeconds),
     expiresAt: channel.expiresAt ?? new Date(Date.now() + fallbackTtlMs),
+    ...(await getExpectedUsdValues(swap)),
   } as const;
 
   const swapRequestId = request.swapRequestId

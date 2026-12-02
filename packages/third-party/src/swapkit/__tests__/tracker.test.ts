@@ -56,6 +56,10 @@ const depositRequest = {
 
 type MockResponse = { status?: number; body: unknown };
 
+const usdPrices: Record<string, number> = { 'eth.eth': 2000, 'btc.btc': 50000 };
+const priceRequests: string[][] = [];
+let tokensRequestCount = 0;
+
 const mockTrack = (...responses: MockResponse[]) => {
   const trackBodies: unknown[] = [];
   const respond = ({ status = 200, body }: MockResponse) =>
@@ -65,25 +69,18 @@ const mockTrack = (...responses: MockResponse[]) => {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const path = new URL(url).pathname;
-      if (path === '/tokens') return respond({ body: { tokens } });
-      if (path === '/graphql') {
+      if (path === '/tokens') {
+        tokensRequestCount += 1;
+        return respond({ body: { tokens } });
+      }
+      if (path === '/price') {
+        const { tokens: requested } = JSON.parse(init!.body as string);
+        priceRequests.push(requested.map((t: { identifier: string }) => t.identifier));
         return respond({
-          body: {
-            data: {
-              tokenPrices: [
-                {
-                  chainId: 'btc',
-                  address: '0x0000000000000000000000000000000000000000',
-                  usdPrice: 50000,
-                },
-                {
-                  chainId: 'evm-1',
-                  address: '0x0000000000000000000000000000000000000000',
-                  usdPrice: 2000,
-                },
-              ],
-            },
-          },
+          body: requested.map(({ identifier }: { identifier: string }) => ({
+            identifier,
+            price_usd: usdPrices[identifier.toLowerCase()] ?? 0,
+          })),
         });
       }
       trackBodies.push(JSON.parse(init!.body as string));
@@ -110,6 +107,8 @@ describe(`trackSwapkitSwaps`, () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(NOW);
     prismaMock.thirdPartySwap.upsert.mockReset().mockResolvedValue({});
+    priceRequests.length = 0;
+    tokensRequestCount = 0;
     prismaMock.thirdPartySwapRequest.updateMany.mockReset().mockResolvedValue({ count: 1 });
   });
 
@@ -147,8 +146,11 @@ describe(`trackSwapkitSwaps`, () => {
       update: {
         status: 'COMPLETED',
         swapInputAmount: '1500000000000000000',
+        swapInputAmountUsd: 3000,
         swapOutputAmount: '5010000',
+        swapOutputAmountUsd: 2505,
         refundAmount: null,
+        refundAmountUsd: null,
         effectiveSlippagePercent: 0.25,
         effectiveAffiliateFeeBps: 30,
         failureReason: null,
@@ -172,6 +174,120 @@ describe(`trackSwapkitSwaps`, () => {
     });
   });
 
+  describe('usd values', () => {
+    const recordedSwap = {
+      txRef: DEPOSIT_HASH,
+      status: 'SWAPPING',
+      createdAt: minutesAgo(4),
+      completedAt: null,
+      refundAmount: null,
+    };
+    const ethFee = { type: 'inbound', amount: '0.001', asset: 'ETH.ETH' };
+
+    it('looks no prices up while the swap is in progress', async () => {
+      mockTrack({
+        body: {
+          status: 'pending',
+          hash: DEPOSIT_HASH,
+          fromAmount: '0.1',
+          meta: { fees: [ethFee] },
+        },
+      });
+
+      await runTracker({ ...depositRequest, swap: recordedSwap });
+
+      expect(priceRequests).toEqual([]);
+      expect(tokensRequestCount).toBe(0);
+      expect(upsertedSwap().update).not.toHaveProperty('swapInputAmountUsd');
+      expect(upsertedSwap().update.fees.create[0].amountUsd).toBeNull();
+    });
+
+    it('values the swap and its fees in one lookup when it completes', async () => {
+      mockTrack({
+        body: {
+          status: 'completed',
+          hash: DEPOSIT_HASH,
+          fromAmount: '0.1',
+          toAmount: '2.9',
+          meta: { fees: [ethFee] },
+        },
+      });
+
+      await runTracker({ ...depositRequest, swap: recordedSwap });
+
+      expect(priceRequests).toEqual([['BTC.BTC', 'ETH.ETH']]);
+      expect(upsertedSwap().update).toMatchObject({
+        swapInputAmountUsd: 5000,
+        swapOutputAmountUsd: 5800,
+        refundAmountUsd: null,
+      });
+      expect(upsertedSwap().update.fees.create[0].amountUsd).toBe(2);
+    });
+
+    it('reuses prices for 30 seconds', async () => {
+      const completed = { body: { status: 'completed', hash: DEPOSIT_HASH, toAmount: '2.9' } };
+      mockTrack(completed, completed, completed);
+      const { trackSwapkitSwaps } = await import('../tracker.js');
+      const trackAt = (id: string, secondsLater: number) => {
+        prismaMock.thirdPartySwapRequest.findMany.mockResolvedValue([
+          { ...depositRequest, id, swap: recordedSwap },
+        ]);
+        vi.setSystemTime(NOW.getTime() + secondsLater * 1000);
+        return trackSwapkitSwaps(NOW.getTime() + secondsLater * 1000);
+      };
+
+      await trackAt('first', 0);
+      await trackAt('second', 29);
+      await trackAt('third', 30);
+
+      expect(priceRequests).toEqual([
+        ['BTC.BTC', 'ETH.ETH'],
+        ['BTC.BTC', 'ETH.ETH'],
+      ]);
+    });
+
+    it('values the deposit at the usd amount swapkit reports', async () => {
+      mockTrack({
+        body: {
+          status: 'completed',
+          hash: DEPOSIT_HASH,
+          fromAmount: '0.1',
+          toAmount: '2.9',
+          meta: { amountInUsd: '5012.34' },
+        },
+      });
+
+      await runTracker({ ...depositRequest, swap: recordedSwap });
+
+      expect(upsertedSwap().update.swapInputAmountUsd).toBe(5012.34);
+    });
+
+    it('waits for a refund to be paid before valuing the swap', async () => {
+      mockTrack({ body: { status: 'refunded', hash: DEPOSIT_HASH } });
+
+      await runTracker({ ...depositRequest, swap: recordedSwap });
+
+      expect(priceRequests).toEqual([]);
+    });
+
+    it('values a refund once it has been paid', async () => {
+      mockTrack({
+        body: {
+          status: 'refunded',
+          hash: DEPOSIT_HASH,
+          legs: [
+            { status: 'completed', hash: DEPOSIT_HASH, toAsset: 'BTC.BTC', toAmount: '0.1' },
+            { status: 'completed', hash: 'refund-hash', toAsset: 'BTC.BTC', toAmount: '0.09' },
+          ],
+        },
+      });
+
+      await runTracker({ ...depositRequest, swap: { ...recordedSwap, status: 'REFUNDED' } });
+
+      expect(upsertedSwap().update.refundAmountUsd).toBe(4500);
+    });
+  });
+
   describe('settled fees', () => {
     const trackedWithFees = (fees: object[]) => ({
       status: 'completed',
@@ -179,7 +295,7 @@ describe(`trackSwapkitSwaps`, () => {
       meta: { fees },
     });
 
-    it('values fees at chainflip prices, and leaves unvalued an asset chainflip does not price', async () => {
+    it('values fees once the swap completes, and leaves unvalued an asset swapkit does not price', async () => {
       mockTrack({
         body: trackedWithFees([
           { type: 'affiliate', amount: '0.004', amountBps: 30, asset: 'ETH.ETH', protocol: 'NEAR' },
@@ -508,6 +624,86 @@ describe(`trackSwapkitSwaps`, () => {
       );
 
       expect(polled).toEqual([0, 5, 10, 15, 20]);
+    });
+
+    describe('a dca swap', () => {
+      const streamingBody = (count: number) => ({
+        body: {
+          status: 'pending',
+          trackingStatus: 'swapping',
+          hash: DEPOSIT_HASH,
+          transient: {
+            providerDetails: { streamingDetails: { quantity: 100, count, interval: 3 } },
+          },
+        },
+      });
+      const longRunningSwap = {
+        ...depositRequest,
+        createdAt: secondsAgo(10 * HOUR),
+        swap: { txRef: DEPOSIT_HASH, completedAt: null, createdAt: secondsAgo(10 * HOUR) },
+      };
+
+      const findPolledTicksWhileTracking = async (response: MockResponse) => {
+        const trackBodies = mockTrack(...Array.from({ length: 50 }, () => response));
+        prismaMock.thirdPartySwapRequest.findMany.mockResolvedValue([longRunningSwap]);
+        const { trackSwapkitSwaps } = await import('../tracker.js');
+
+        const polled = [];
+        for (const tick of everyTick(60)) {
+          const callsBefore = trackBodies.length;
+          await trackSwapkitSwaps(NOW.getTime() + tick * 1000);
+          if (trackBodies.length > callsBefore) polled.push(tick);
+        }
+        return polled;
+      };
+
+      it('stores its progress', async () => {
+        mockTrack({
+          body: {
+            status: 'pending',
+            hash: DEPOSIT_HASH,
+            transient: {
+              providerDetails: {
+                streamingDetails: {
+                  quantity: 6,
+                  count: 4,
+                  interval: 3,
+                  subSwapsMap: [1, 2, 1, 2, 0, 0],
+                },
+              },
+            },
+          },
+        });
+
+        await runTracker(longRunningSwap);
+
+        expect(upsertedSwap().update).toMatchObject({
+          dcaTotalChunks: 6,
+          dcaExecutedChunksCount: 4,
+          dcaRefundedChunksCount: 2,
+          dcaIntervalBlocks: 3,
+        });
+      });
+
+      it('keeps its stored progress once swapkit stops reporting it', async () => {
+        mockTrack({ body: { status: 'completed', hash: DEPOSIT_HASH } });
+
+        await runTracker(longRunningSwap);
+
+        expect(upsertedSwap().update).not.toHaveProperty('dcaTotalChunks');
+      });
+
+      it('is polled on every tick while chunks remain', async () => {
+        const polled = await findPolledTicksWhileTracking(streamingBody(40));
+
+        expect(polled).toEqual(everyTick(60));
+      });
+
+      it('backs off once every chunk has run', async () => {
+        const polled = await findPolledTicksWhileTracking(streamingBody(100));
+
+        expect(polled).toEqual([0, 10, 30]);
+      });
     });
 
     it('starts the first hour over on the poll that first sees the funds', async () => {

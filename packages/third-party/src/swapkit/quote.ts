@@ -11,7 +11,7 @@ import { z } from 'zod';
 import env from '../env.js';
 import { SwapkitApiError, swapkitFetch } from './api.js';
 import { getSwapkitAssets, getSwapkitProviders, type SwapkitProvider } from './assets.js';
-import { getFeeUsdValue } from './fees.js';
+import { toPriceMap, toUsdValue, type UsdPrices } from './prices.js';
 import logger from '../logger.js';
 import { toBaseUnits, toWholeUnits } from '../utils/amounts.js';
 import ServiceError from '../utils/ServiceError.js';
@@ -30,6 +30,7 @@ type SwapkitQuoteRoute = {
   expectedBuyAmountMaxSlippage: string;
   fees: SwapkitFee[];
   estimatedTime?: { total?: number };
+  meta?: { assets?: { asset: string; price?: number }[] };
 };
 
 export const quoteParamsSchema = z.object({
@@ -83,17 +84,15 @@ export const toAssetAndChain = (asset: ChainflipAsset) => ({
   asset: assetConstants[asset].symbol,
 });
 
-const toRouteFees = (fees: SwapkitFee[]) =>
-  Promise.all(
-    fees.map(async (fee) => ({
-      type: fee.type,
-      asset: fee.asset,
-      amountWholeUnits: fee.amount,
-      amountUsd: await getFeeUsdValue(fee),
-    })),
-  );
+const toRouteFees = (fees: SwapkitFee[], prices: UsdPrices) =>
+  fees.map((fee) => ({
+    type: fee.type,
+    asset: fee.asset,
+    amountWholeUnits: fee.amount,
+    amountUsd: toUsdValue(fee.amount, prices.get(fee.asset.toLowerCase())),
+  }));
 
-const buildRoute = async (
+const buildRoute = (
   route: SwapkitQuoteRoute,
   srcAsset: ChainflipAsset,
   destAsset: ChainflipAsset,
@@ -129,7 +128,7 @@ const buildRoute = async (
     expectedMinSwapOutputAmount,
     slippageTolerancePercent: slippageTolerancePercent ?? null,
     estimatedDurationSeconds: route.estimatedTime?.total ?? null,
-    fees: await toRouteFees(route.fees),
+    fees: toRouteFees(route.fees, toPriceMap(route.meta?.assets)),
   };
 };
 
@@ -166,10 +165,8 @@ export const quoteSwapkit = async ({
     throw error;
   }
 
-  const routes = await Promise.all(
-    quote.routes.map((route) =>
-      buildRoute(route, srcAsset, destAsset, slippageTolerancePercent, providers),
-    ),
+  const routes = quote.routes.map((route) =>
+    buildRoute(route, srcAsset, destAsset, slippageTolerancePercent, providers),
   );
   return { routes: routes.filter((route) => route !== null) };
 };
