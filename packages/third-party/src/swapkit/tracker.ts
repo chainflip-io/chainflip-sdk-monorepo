@@ -272,7 +272,8 @@ const forgetFinishedRequests = (requests: TrackedRequest[]) => {
 
 const trackRequest = async (request: TrackedRequest) => {
   const tracked = await track(request);
-  const txRef = request.swap?.txRef ?? (tracked && findDepositHash(tracked)) ?? request.srcTxHash;
+  const trackedHash = request.depositChannelId ? null : request.srcTxHash;
+  const txRef = request.swap?.txRef ?? (tracked && findDepositHash(tracked)) ?? trackedHash;
 
   if (!tracked || !txRef) return false;
 

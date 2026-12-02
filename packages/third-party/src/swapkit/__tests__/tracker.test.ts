@@ -252,6 +252,20 @@ describe(`trackSwapkitSwaps`, () => {
     expect(prismaMock.thirdPartySwap.upsert).not.toHaveBeenCalled();
   });
 
+  it('records nothing for a wallet swap whose provider channel has no deposit yet', async () => {
+    mockTrack({
+      body: { status: 'pending', hash: PLACEHOLDER_HASH, legs: [{ hash: PLACEHOLDER_HASH }] },
+    });
+
+    await runTracker({
+      ...walletRequest,
+      depositChannelId: 'near-channel-1',
+      depositAddress: 'near-deposit',
+    });
+
+    expect(prismaMock.thirdPartySwap.upsert).not.toHaveBeenCalled();
+  });
+
   it('tracks a deposit channel by its id and records the deposit seen on a leg', async () => {
     const trackBodies = mockTrack({
       body: {
