@@ -97,6 +97,7 @@ model ThirdPartySwapRequest {
   @@index([refundAddress])
   @@index([srcTxHash])
   @@index([expiresAt])
+  @@index([createdAt])
   @@map("ThirdPartySwapRequests")
   @@schema("third_party")
 }
@@ -147,7 +148,7 @@ model ThirdPartySwapFee {
   swapId           BigInt
   type             ThirdPartySwapFeeType
   asset            String
-  amountWholeUnits Decimal  // since fee can be collected in any asset
+  amountWholeUnits Decimal // since fee can be collected in any asset
   amountUsd        Decimal?
   amountBps        Int?
   protocol         String?

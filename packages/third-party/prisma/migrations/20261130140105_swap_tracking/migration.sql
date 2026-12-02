@@ -25,6 +25,9 @@ CREATE INDEX "ThirdPartySwapFees_swapId_idx" ON "ThirdPartySwapFees"("swapId");
 -- CreateIndex
 CREATE INDEX "ThirdPartySwapRequests_srcTxHash_idx" ON "ThirdPartySwapRequests"("srcTxHash");
 
+-- CreateIndex
+CREATE INDEX "ThirdPartySwapRequests_createdAt_idx" ON "ThirdPartySwapRequests"("createdAt");
+
 -- AddForeignKey
 ALTER TABLE "ThirdPartySwapFees" ADD CONSTRAINT "ThirdPartySwapFees_swapId_fkey" FOREIGN KEY ("swapId") REFERENCES "ThirdPartySwaps"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 

@@ -83,17 +83,21 @@ const IN_PROGRESS_STATUSES: ThirdPartySwapStatus[] = ['PENDING', 'SWAPPING', 'UN
 const findRequestsToTrack = () => {
   const now = Date.now();
   const trackingCutoff = new Date(now - MAX_TRACKING_MS);
+  const graceCutoff = new Date(now - DEPOSIT_GRACE_MS);
 
   return prisma.thirdPartySwapRequest.findMany({
     where: {
       provider: 'SWAPKIT',
+      // repeats the time bound of every branch below so the createdAt and expiresAt indexes can
+      // narrow the scan, which the branches' swap conditions prevent on their own
+      AND: { OR: [{ createdAt: { gt: trackingCutoff } }, { expiresAt: { gt: graceCutoff } }] },
       OR: [
         { swap: { is: null }, srcTxHash: { not: null }, createdAt: { gt: trackingCutoff } },
         {
           swap: { is: null },
           srcTxHash: null,
           OR: [{ depositChannelId: { not: null } }, { depositAddress: { not: null } }],
-          expiresAt: { gt: new Date(now - DEPOSIT_GRACE_MS) },
+          expiresAt: { gt: graceCutoff },
         },
         {
           swap: { is: { status: { in: IN_PROGRESS_STATUSES } } },
