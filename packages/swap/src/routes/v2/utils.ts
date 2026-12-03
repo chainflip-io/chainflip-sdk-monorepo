@@ -401,6 +401,9 @@ export const getEgressStatusFields = async (
       nativeId: 0n,
       id: 0n,
       fallbackDestinationAddress: null,
+      inFlightPayoutId: failedSwap.inFlightPayoutId,
+      inFlightPayoutRecordedAt: failedSwap.inFlightPayoutRecordedAt,
+      inFlightPayoutRecordedBlockIndex: failedSwap.inFlightPayoutRecordedBlockIndex,
     };
   }
 
@@ -436,6 +439,15 @@ export const getEgressStatusFields = async (
       scheduledAt: egress.scheduledAt?.valueOf(),
       scheduledBlockIndex: egress.scheduledBlockIndex ?? undefined,
       destinationAddress: egress.fallbackDestinationAddress ?? undefined,
+      ...(egress.inFlightPayoutId !== null &&
+        egress.inFlightPayoutRecordedAt &&
+        egress.inFlightPayoutRecordedBlockIndex && {
+          inFlightPayout: {
+            id: egress.inFlightPayoutId,
+            recordedAt: egress.inFlightPayoutRecordedAt.valueOf(),
+            recordedBlockIndex: egress.inFlightPayoutRecordedBlockIndex,
+          },
+        }),
     }),
     ...(broadcast && {
       witnessedAt: broadcast?.succeededAt?.valueOf(),

@@ -13,6 +13,7 @@ import {
   createPools,
   processEvents,
 } from '../../../event-handlers/__tests__/utils.js';
+import { InFlightPayoutRecordedArgs } from '../../../event-handlers/asset-balances/inFlightPayoutRecorded.js';
 import { BroadcastAbortedArgsMap } from '../../../event-handlers/broadcaster/broadcastAborted.js';
 import { BroadcastSuccessArgsMap } from '../../../event-handlers/broadcaster/broadcastSuccess.js';
 import { BatchBroadcastRequestedArgsMap } from '../../../event-handlers/ingress-egress/batchBroadcastRequested.js';
@@ -1762,6 +1763,60 @@ describe('server', () => {
         scheduledAt: 564000,
         scheduledBlockIndex: '94-594',
         failure: expect.any(Object),
+      });
+    });
+
+    it('retrieves the in-flight payout of an aborted refund', async () => {
+      const depositChannelEvent = clone(swapEventMap['Swapping.SwapDepositAddressReady']);
+      depositChannelEvent.args.refundParameters = {
+        minPrice: '99999999999999999999999999999999999999999999999999999000000000000000000',
+        refundAddress: { value: '0x541f563237a309b3a61e33bdf07a8930bdba8d99', __kind: 'Eth' },
+        retryDuration: 15,
+      };
+      await processEvents(
+        [
+          depositChannelEvent,
+          ...swapEvents.slice(1, 4),
+          swapEventMap['Swapping.RefundEgressScheduled'],
+          swapEventMap['EthereumIngressEgress.BatchBroadcastRequested'],
+          swapEventMap['EthereumBroadcaster.BroadcastAborted'],
+          {
+            id: '0000000120-000003-75b12',
+            indexInBlock: 3,
+            name: 'AssetBalances.InFlightPayoutRecorded',
+            args: check<InFlightPayoutRecordedArgs>({
+              payoutId: 4,
+              source: {
+                __kind: 'Swap',
+                swapRequestId: '368',
+                egressId: [{ __kind: 'Ethereum' }, '71'],
+                refundAddress: {
+                  __kind: 'Eth',
+                  value: '0x541f563237a309b3a61e33bdf07a8930bdba8d99',
+                },
+                isRefund: true,
+              },
+              reference: {
+                broadcastId: 7,
+                transferIndex: 0,
+                fallbackBroadcastId: null,
+                blockNumber: 94,
+                eventIndex: 594,
+              },
+            }),
+          },
+        ],
+        '20300',
+      );
+
+      const { body, status } = await request(server).get(`/v2/swaps/${channelId}`);
+
+      expect(status).toBe(200);
+      expect(body.state).toBe('FAILED');
+      expect(body.refundEgress).toMatchObject({
+        amount: '999844999999160000',
+        failure: { mode: 'SENDING_FAILED' },
+        inFlightPayout: { id: 4, recordedAt: 720000, recordedBlockIndex: '120-3' },
       });
     });
 
