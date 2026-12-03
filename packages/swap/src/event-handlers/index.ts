@@ -3,6 +3,7 @@ import type { Semver } from '@chainflip/processor/types';
 import { ChainflipChain, chainflipChains } from '@chainflip/utils/chainflip';
 import type { Prisma } from '@prisma/swapping';
 import type { Block, Event } from '../indexer.js';
+import inFlightPayoutRecorded from './asset-balances/inFlightPayoutRecorded.js';
 import broadcastAborted from './broadcaster/broadcastAborted.js';
 import broadcastSuccess from './broadcaster/broadcastSuccess.js';
 import transactionBroadcastRequest from './broadcaster/transactionBroadcastRequest.js';
@@ -53,6 +54,9 @@ const genericPalletEvents = <const P extends string, const E extends string>(
   ) as GenericPalletEventMap<P, E>;
 
 export const events = {
+  AssetBalances: {
+    InFlightPayoutRecorded: 'AssetBalances.InFlightPayoutRecorded',
+  },
   LendingPools: {
     BoostPoolCreated: 'LendingPools.BoostPoolCreated',
   },
@@ -240,6 +244,12 @@ const handlers = [
         name: events.Swapping.AccountCreationDepositAddressReady as string,
         handler: accountCreationDepositAddressReady,
       },
+    ],
+  },
+  {
+    spec: '2.3.0' as Semver,
+    handlers: [
+      { name: events.AssetBalances.InFlightPayoutRecorded, handler: inFlightPayoutRecorded },
     ],
   },
 ];
