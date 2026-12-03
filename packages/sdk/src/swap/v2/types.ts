@@ -151,6 +151,13 @@ interface EgressFields {
         data: `0x${string}`;
       }
     | undefined;
+  inFlightPayout:
+    | {
+        id: number;
+        recordedAt: number;
+        recordedBlockIndex: string;
+      }
+    | undefined;
 }
 
 interface SwapStatusResponseCommonFields {

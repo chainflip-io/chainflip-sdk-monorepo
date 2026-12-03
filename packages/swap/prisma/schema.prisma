@@ -376,29 +376,32 @@ enum FailedSwapReason {
 }
 
 model FailedSwap {
-  id                              Int                            @id @default(autoincrement())
-  reason                          FailedSwapReason
-  destAddress                     String?
-  destChain                       Chain?
-  destAsset                       InternalAsset?
-  depositAmount                   Decimal                        @db.Decimal(30, 0)
-  srcChain                        Chain
-  srcAsset                        InternalAsset
-  swapDepositChannel              SwapDepositChannel?            @relation(fields: [swapDepositChannelId], references: [id])
-  swapDepositChannelId            BigInt?
-  accountCreationDepositChannel   AccountCreationDepositChannel? @relation(fields: [accountCreationDepositChannelId], references: [id])
-  accountCreationDepositChannelId BigInt?
-  depositTransactionRef           String?
-  failedAt                        DateTime
-  failedBlockIndex                String
-  ccmGasBudget                    Decimal?                       @db.Decimal(39, 0)
-  ccmMessage                      String?
-  ccmAdditionalData               String?
-  refundBroadcast                 Broadcast?                     @relation(fields: [refundBroadcastId], references: [id])
-  refundBroadcastId               BigInt?
-  refundEgress                    Egress?                        @relation(fields: [refundEgressId], references: [id])
-  refundEgressId                  BigInt?
-  solanaPendingTxRef              SolanaPendingTxRef[]
+  id                               Int                            @id @default(autoincrement())
+  reason                           FailedSwapReason
+  destAddress                      String?
+  destChain                        Chain?
+  destAsset                        InternalAsset?
+  depositAmount                    Decimal                        @db.Decimal(30, 0)
+  srcChain                         Chain
+  srcAsset                         InternalAsset
+  swapDepositChannel               SwapDepositChannel?            @relation(fields: [swapDepositChannelId], references: [id])
+  swapDepositChannelId             BigInt?
+  accountCreationDepositChannel    AccountCreationDepositChannel? @relation(fields: [accountCreationDepositChannelId], references: [id])
+  accountCreationDepositChannelId  BigInt?
+  depositTransactionRef            String?
+  failedAt                         DateTime
+  failedBlockIndex                 String
+  ccmGasBudget                     Decimal?                       @db.Decimal(39, 0)
+  ccmMessage                       String?
+  ccmAdditionalData                String?
+  refundBroadcast                  Broadcast?                     @relation(fields: [refundBroadcastId], references: [id])
+  refundBroadcastId                BigInt?
+  refundEgress                     Egress?                        @relation(fields: [refundEgressId], references: [id])
+  refundEgressId                   BigInt?
+  inFlightPayoutId                 Int?
+  inFlightPayoutRecordedAt         DateTime?
+  inFlightPayoutRecordedBlockIndex String?
+  solanaPendingTxRef               SolanaPendingTxRef[]
 
   @@index([swapDepositChannelId])
   @@index([accountCreationDepositChannelId])
@@ -451,6 +454,9 @@ model Egress {
   scheduledAt                           DateTime
   scheduledBlockIndex                   String
   fallbackDestinationAddress            String?
+  inFlightPayoutId                      Int?
+  inFlightPayoutRecordedAt              DateTime?
+  inFlightPayoutRecordedBlockIndex      String?
   broadcast                             Broadcast?    @relation(fields: [broadcastId], references: [id])
   broadcastId                           BigInt?
   swapRequests                          SwapRequest[] @relation("egress")
