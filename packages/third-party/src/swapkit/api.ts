@@ -35,11 +35,19 @@ export const swapkitFetch = async <T>(path: string, body?: unknown): Promise<T> 
   }
 
   if (!response.ok) {
-    const json = (await response.json().catch(() => ({}))) as {
-      errorCode?: string;
-      error?: string;
-      message?: string;
-    };
+    const text = await response.text().catch(() => '');
+    // the whole body, so swapkit's full explanation is in the logs whatever its shape
+    logger.info('swapkit request failed with an error response', {
+      path,
+      status: response.status,
+      body: text.slice(0, 4000),
+    });
+    let json: { errorCode?: string; error?: string; message?: string } = {};
+    try {
+      json = JSON.parse(text) ?? {};
+    } catch {
+      // not json, the raw body is logged above
+    }
     // the live api sends `error`, the v3 docs name it `errorCode`
     throw new SwapkitApiError(
       response.status,
