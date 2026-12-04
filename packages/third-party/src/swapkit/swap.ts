@@ -13,8 +13,10 @@ import { fetchUsdPrices, toPriceMap, toUsdValue } from './prices.js';
 import {
   quoteParamsSchema,
   quoteSwapkit,
+  type SwapkitFee,
   toAssetAndChain,
   toQuoteParams,
+  toRouteFees,
   usesDepositChannel,
 } from './quote.js';
 import { toBaseUnits as toBaseUnitsOrNull } from '../utils/amounts.js';
@@ -25,6 +27,11 @@ const DEPOSIT_CHANNEL_FALLBACK_TTL_MS = 24 * 60 * 60_000;
 
 const PRICE_MOVED_ERROR_CODES = ['outputBelowPublishedFloor', 'outputAmountDeviationTooHigh'];
 
+// a swap re-prices the route, so its minimum can drift a few base units from the accepted one
+// even when nothing changed. this much shortfall is let through, anything more needs the user's
+// consent
+const PAYOUT_FLOOR_TOLERANCE_BPS = 10n;
+
 type SwapkitSwapResponse = {
   routeId: string;
   providers: string[];
@@ -34,6 +41,8 @@ type SwapkitSwapResponse = {
   expectedBuyAmount: string;
   expectedBuyAmountMaxSlippage: string;
   estimatedTime?: { total?: number };
+  fees?: SwapkitFee[];
+  warnings?: unknown[];
   txType?: string;
   tx?: unknown;
   approvalTx?: unknown;
@@ -92,10 +101,9 @@ const swapRequestSchema = quoteParamsSchema
 
 type SwapRequest = z.output<typeof swapRequestSchema>;
 
-const isTronSwap = (request: SwapRequest) =>
-  assetConstants[request.srcAsset].chain === 'Tron' ||
-  assetConstants[request.destAsset].chain === 'Tron';
-
+// swapkit's default slippage setting (WARNING) returns a re-priced route even when it pays less
+// than the quote did, so the payout floor below decides. STRICT would only return an error, with
+// no new amounts to put to the user
 const postSwapkitSwap = (request: SwapRequest, routeId: string) =>
   swapkitFetch<SwapkitSwapResponse>('/v3/swap', {
     routeId,
@@ -103,13 +111,33 @@ const postSwapkitSwap = (request: SwapRequest, routeId: string) =>
     destinationAddress: request.destAddress,
     refundAddress: request.refundAddress,
     disableBuildTx: request.isDepositChannel || undefined,
-    slippageSetting: isTronSwap(request) ? undefined : 'STRICT',
   });
 
 const priceMovedError = () =>
   ServiceError.conflict(
     'The price moved below your minimum payout since the quote, request a new quote',
     'priceMoved',
+  );
+
+const isBelowAcceptedMinimum = (minSwapOutputAmount: bigint, request: SwapRequest) =>
+  minSwapOutputAmount * 10_000n <
+  request.minSwapOutputAmount * (10_000n - PAYOUT_FLOOR_TOLERANCE_BPS);
+
+type ChangedRoute = {
+  routeId: string;
+  expectedSwapOutputAmount: string;
+  expectedMinSwapOutputAmount: string;
+  fees: ReturnType<typeof toRouteFees>;
+};
+
+// fees can rise between the quote and the swap, e.g. an address that has no token account on
+// solana or is not activated on tron. the user gets the new amounts to confirm, and confirms by
+// requesting the swap again with this route and minimum
+const quoteChangedError = (route: ChangedRoute) =>
+  ServiceError.conflict(
+    'The minimum payout dropped since the quote, confirm the new amounts to continue',
+    'quoteChanged',
+    route,
   );
 
 // swapkit keeps a quoted route for 5 minutes, so a swap started later needs a fresh quote. it
@@ -126,14 +154,20 @@ const requoteRouteId = async (request: SwapRequest) => {
       'routeUnavailable',
     );
   }
-  if (BigInt(route.expectedMinSwapOutputAmount) < request.minSwapOutputAmount) {
+  if (isBelowAcceptedMinimum(BigInt(route.expectedMinSwapOutputAmount), request)) {
     logger.info('requoted swapkit route pays less than the accepted minimum', {
       providers: request.providers,
       acceptedMin: request.minSwapOutputAmount.toString(),
       requotedMin: route.expectedMinSwapOutputAmount,
       requotedExpected: route.expectedSwapOutputAmount,
+      fees: route.fees,
     });
-    throw priceMovedError();
+    throw quoteChangedError({
+      routeId: route.routeId,
+      expectedSwapOutputAmount: route.expectedSwapOutputAmount,
+      expectedMinSwapOutputAmount: route.expectedMinSwapOutputAmount,
+      fees: route.fees,
+    });
   }
   return route.routeId;
 };
@@ -202,20 +236,30 @@ const assertSwapMatchesRequest = async (swap: SwapkitSwapResponse, request: Swap
   }
 };
 
+// the same floor on every chain: the swap never starts with a minimum below what the user accepted
 const assertPayoutFloor = (swap: SwapkitSwapResponse, request: SwapRequest) => {
-  // tron addresses can have a lower payout floor because of activation fees
-  if (assetConstants[request.destAsset].chain === 'Tron') return;
-
   const minSwapOutputAmount = BigInt(
     toBaseUnits(swap.expectedBuyAmountMaxSlippage, request.destAsset),
   );
-  if (minSwapOutputAmount < request.minSwapOutputAmount) {
+  if (isBelowAcceptedMinimum(minSwapOutputAmount, request)) {
     logger.info('swapkit swap pays less than the accepted minimum', {
       routeId: swap.routeId,
       acceptedMin: request.minSwapOutputAmount.toString(),
       swapMin: minSwapOutputAmount.toString(),
+      // what swapkit returned at /v3/swap, to see why its minimum differs from the quote's
+      providers: swap.providers,
+      sellAmount: swap.sellAmount,
+      expectedBuyAmount: swap.expectedBuyAmount,
+      expectedBuyAmountMaxSlippage: swap.expectedBuyAmountMaxSlippage,
+      fees: swap.fees,
+      warnings: swap.warnings,
     });
-    throw priceMovedError();
+    throw quoteChangedError({
+      routeId: swap.routeId,
+      expectedSwapOutputAmount: toBaseUnits(swap.expectedBuyAmount, request.destAsset),
+      expectedMinSwapOutputAmount: minSwapOutputAmount.toString(),
+      fees: toRouteFees(swap.fees ?? [], toPriceMap(swap.meta?.assets)),
+    });
   }
 };
 
