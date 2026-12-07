@@ -119,6 +119,7 @@ const isBelowAcceptedMinimum = (minSwapOutputAmount: bigint, request: SwapReques
 
 type ChangedRoute = {
   routeId: string;
+  expectedSwapInputAmount: string;
   expectedSwapOutputAmount: string;
   expectedMinSwapOutputAmount: string;
   fees: ReturnType<typeof toRouteFees>;
@@ -158,6 +159,7 @@ const requoteRouteId = async (request: SwapRequest) => {
     });
     throw quoteChangedError({
       routeId: route.routeId,
+      expectedSwapInputAmount: route.expectedSwapInputAmount,
       expectedSwapOutputAmount: route.expectedSwapOutputAmount,
       expectedMinSwapOutputAmount: route.expectedMinSwapOutputAmount,
       fees: route.fees,
@@ -248,6 +250,7 @@ const assertPayoutFloor = (swap: SwapkitSwapResponse, request: SwapRequest) => {
     });
     throw quoteChangedError({
       routeId: swap.routeId,
+      expectedSwapInputAmount: toBaseUnits(swap.sellAmount, request.srcAsset),
       expectedSwapOutputAmount: toBaseUnits(swap.expectedBuyAmount, request.destAsset),
       expectedMinSwapOutputAmount: minSwapOutputAmount.toString(),
       fees: toRouteFees(swap.fees ?? [], toPriceMap(swap.meta?.assets)),

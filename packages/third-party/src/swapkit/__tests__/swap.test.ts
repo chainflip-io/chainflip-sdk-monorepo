@@ -178,6 +178,7 @@ describe('POST /third-party/swapkit/swap', () => {
       swap: () => ({
         body: {
           ...swapResponse,
+          sellAmount: '1.4999',
           expectedBuyAmount: '0.0498',
           expectedBuyAmountMaxSlippage: '0.0493',
           fees: [{ type: 'outbound', asset: 'BTC.BTC', amount: '0.0002' }],
@@ -193,6 +194,7 @@ describe('POST /third-party/swapkit/swap', () => {
       error: 'quoteChanged',
       message: 'The minimum payout dropped since the quote, confirm the new amounts to continue',
       routeId: 'route-1',
+      expectedSwapInputAmount: '1499900000000000000',
       expectedSwapOutputAmount: '4980000',
       expectedMinSwapOutputAmount: '4930000',
       fees: [{ type: 'outbound', asset: 'BTC.BTC', amountWholeUnits: '0.0002', amountUsd: 20 }],
@@ -507,6 +509,7 @@ describe('POST /third-party/swapkit/swap', () => {
     expect(res.status).toBe(409);
     expect(res.body).toMatchObject({
       error: 'quoteChanged',
+      expectedSwapInputAmount: '1500000000000000000',
       expectedSwapOutputAmount: '16639006',
       expectedMinSwapOutputAmount: '16139836',
     });
@@ -569,6 +572,7 @@ describe('POST /third-party/swapkit/swap', () => {
       expect(res.body).toMatchObject({
         error: 'quoteChanged',
         routeId: 'route-2',
+        expectedSwapInputAmount: '1500000000000000000',
         expectedSwapOutputAmount: '5000000',
         expectedMinSwapOutputAmount: '4900000',
         fees: [],
