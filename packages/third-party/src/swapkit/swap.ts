@@ -27,9 +27,6 @@ const DEPOSIT_CHANNEL_FALLBACK_TTL_MS = 24 * 60 * 60_000;
 
 const PRICE_MOVED_ERROR_CODES = ['outputBelowPublishedFloor', 'outputAmountDeviationTooHigh'];
 
-// a swap re-prices the route, so its minimum can drift a few base units from the accepted one
-// even when nothing changed. this much shortfall is let through, anything more needs the user's
-// consent
 const PAYOUT_FLOOR_TOLERANCE_BPS = 10n;
 
 type SwapkitSwapResponse = {
@@ -101,9 +98,6 @@ const swapRequestSchema = quoteParamsSchema
 
 type SwapRequest = z.output<typeof swapRequestSchema>;
 
-// swapkit's default slippage setting (WARNING) returns a re-priced route even when it pays less
-// than the quote did, so the payout floor below decides. STRICT would only return an error, with
-// no new amounts to put to the user
 const postSwapkitSwap = (request: SwapRequest, routeId: string) =>
   swapkitFetch<SwapkitSwapResponse>('/v3/swap', {
     routeId,
@@ -236,7 +230,6 @@ const assertSwapMatchesRequest = async (swap: SwapkitSwapResponse, request: Swap
   }
 };
 
-// the same floor on every chain: the swap never starts with a minimum below what the user accepted
 const assertPayoutFloor = (swap: SwapkitSwapResponse, request: SwapRequest) => {
   const minSwapOutputAmount = BigInt(
     toBaseUnits(swap.expectedBuyAmountMaxSlippage, request.destAsset),
@@ -246,7 +239,6 @@ const assertPayoutFloor = (swap: SwapkitSwapResponse, request: SwapRequest) => {
       routeId: swap.routeId,
       acceptedMin: request.minSwapOutputAmount.toString(),
       swapMin: minSwapOutputAmount.toString(),
-      // what swapkit returned at /v3/swap, to see why its minimum differs from the quote's
       providers: swap.providers,
       sellAmount: swap.sellAmount,
       expectedBuyAmount: swap.expectedBuyAmount,
