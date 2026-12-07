@@ -559,11 +559,21 @@ describe('POST /third-party/swapkit/swap', () => {
     });
 
     it('asks the user to confirm when the new route pays less than the accepted minimum', async () => {
+      let attempts = 0;
       const calls = mockSwapkit({
-        swap: expiredThenOk(),
-        quoteRoutes: [
-          { ...swapResponse, routeId: 'route-2', expectedBuyAmountMaxSlippage: '0.0490', fees: [] },
-        ],
+        swap: () => {
+          attempts += 1;
+          return attempts === 1
+            ? { status: 404, body: { error: 'swapRouteNotFound', message: 'not found' } }
+            : {
+                body: {
+                  ...swapResponse,
+                  routeId: 'route-2',
+                  expectedBuyAmount: '0.0495',
+                  expectedBuyAmountMaxSlippage: '0.0490',
+                },
+              };
+        },
       });
 
       const res = await postSwap(walletSwap);
@@ -573,11 +583,11 @@ describe('POST /third-party/swapkit/swap', () => {
         error: 'quoteChanged',
         routeId: 'route-2',
         expectedSwapInputAmount: '1500000000000000000',
-        expectedSwapOutputAmount: '5000000',
+        expectedSwapOutputAmount: '4950000',
         expectedMinSwapOutputAmount: '4900000',
-        fees: [],
       });
-      expect(swapBodies(calls)).toHaveLength(1);
+      expect(swapBodies(calls).map((body) => body?.routeId)).toEqual(['route-1', 'route-2']);
+      expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
     });
   });
 

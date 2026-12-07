@@ -135,9 +135,6 @@ const quoteChangedError = (route: ChangedRoute) =>
     route,
   );
 
-// swapkit keeps a quoted route for 5 minutes, so a swap started later needs a fresh quote. it
-// must come from the same providers and pay at least the minimum the user accepted, since
-// anything else needs the user's consent
 const requoteRouteId = async (request: SwapRequest) => {
   const { routes } = await quoteSwapkit(request);
   const route = routes.find(
@@ -148,22 +145,6 @@ const requoteRouteId = async (request: SwapRequest) => {
       'This route is no longer available, request a new quote',
       'routeUnavailable',
     );
-  }
-  if (isBelowAcceptedMinimum(BigInt(route.expectedMinSwapOutputAmount), request)) {
-    logger.info('requoted swapkit route pays less than the accepted minimum', {
-      providers: request.providers,
-      acceptedMin: request.minSwapOutputAmount.toString(),
-      requotedMin: route.expectedMinSwapOutputAmount,
-      requotedExpected: route.expectedSwapOutputAmount,
-      fees: route.fees,
-    });
-    throw quoteChangedError({
-      routeId: route.routeId,
-      expectedSwapInputAmount: route.expectedSwapInputAmount,
-      expectedSwapOutputAmount: route.expectedSwapOutputAmount,
-      expectedMinSwapOutputAmount: route.expectedMinSwapOutputAmount,
-      fees: route.fees,
-    });
   }
   return route.routeId;
 };
