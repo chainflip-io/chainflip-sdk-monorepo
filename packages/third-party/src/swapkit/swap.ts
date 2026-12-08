@@ -44,6 +44,9 @@ type SwapkitSwapResponse = {
     providerDepositChannelId?: string;
     depositChannelExpiration?: number;
     assets?: { asset: string; price?: number }[];
+    signedTx?: string;
+    signedTxString?: string;
+    signature?: string;
   };
 };
 
@@ -287,6 +290,19 @@ const updateSwapRequest = async (
   return swapRequestId;
 };
 
+const getTxSignature = ({ routeId, providers, tx, meta }: SwapkitSwapResponse) => {
+  if (meta?.signedTx && meta.signedTxString && meta.signature) {
+    return {
+      signedTx: meta.signedTx,
+      signedTxString: meta.signedTxString,
+      signature: meta.signature,
+    };
+  }
+  // signatures needs to be enabled on the api key
+  if (tx) logger.error('swapkit returned an unsigned transaction', { routeId, providers });
+  return null;
+};
+
 export const requestSwapkitSwap = async (body: unknown) => {
   const parsed = swapRequestSchema.safeParse(body);
   if (!parsed.success) throw ServiceError.badRequest(z.prettifyError(parsed.error));
@@ -350,6 +366,7 @@ export const requestSwapkitSwap = async (body: unknown) => {
     txType: swap.txType ?? null,
     tx: swap.tx ?? null,
     approvalTx: swap.approvalTx ?? null,
+    txSignature: getTxSignature(swap),
   };
 };
 
