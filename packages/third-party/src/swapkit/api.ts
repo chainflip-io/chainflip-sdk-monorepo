@@ -51,16 +51,85 @@ export const swapkitFetch = async <T>(path: string, body?: unknown): Promise<T> 
   return response.json() as Promise<T>;
 };
 
+// codes the user can act on get our own wording, so swapkit's text never reaches the client
+const userErrors: Record<string, { status: number; error: string; message: string }> = {
+  invalidDestinationAddress: {
+    status: 400,
+    error: 'invalidDestinationAddress',
+    message:
+      "This address can't receive this swap. Multisig vaults, smart contract wallets and token accounts aren't supported. Use a regular wallet address.",
+  },
+  invalidSourceAddress: {
+    status: 400,
+    error: 'invalidSourceAddress',
+    message:
+      "This wallet can't be used for this swap. Smart contract and multisig wallets aren't supported.",
+  },
+  insufficientBalance: {
+    status: 400,
+    error: 'insufficientBalance',
+    message: "Your wallet doesn't hold enough funds for this swap.",
+  },
+  insufficientGas: {
+    status: 400,
+    error: 'insufficientGas',
+    message: "Your wallet doesn't have enough funds to pay the network fees.",
+  },
+  unableToBuildTransaction: {
+    status: 400,
+    error: 'insufficientGas',
+    message: "Your wallet doesn't have enough funds to pay the network fees.",
+  },
+  sellAssetAmountTooSmall: {
+    status: 400,
+    error: 'amountTooSmall',
+    message: 'This amount is below the minimum for this route. Try a larger amount.',
+  },
+  swapSizeExceeded: {
+    status: 400,
+    error: 'swapSizeExceeded',
+    message: 'This amount is above the maximum for this route. Try a smaller amount.',
+  },
+  // the flagged address is left out on purpose
+  isSanctionedAddress: {
+    status: 403,
+    error: 'addressRejected',
+    message: "This address can't be used for swaps.",
+  },
+  geoRestrictedToken: {
+    status: 403,
+    error: 'geoRestricted',
+    message: "This asset isn't available in your region.",
+  },
+};
+
+// rejecting our key or our request is our problem, and swapkit's message for a rejected key quotes
+// the start of the key
+const ourErrorCodes = [
+  'apiKeyInvalid',
+  'unauthorized',
+  'invalidRequest',
+  'invalidSourceAddressList',
+];
+
 export const toServiceError = (error: unknown): unknown => {
   if (!(error instanceof SwapkitApiError)) return error;
-  if (error.status === 401) {
-    logger.error('swapkit rejected the api key', { code: error.code });
+
+  const userError = error.code ? userErrors[error.code] : undefined;
+  if (userError) return new ServiceError(userError.message, userError.status, userError.error);
+
+  if (error.status === 401 || ourErrorCodes.includes(error.code ?? '')) {
+    logger.error('swapkit rejected our request', { status: error.status, code: error.code });
     return ServiceError.unavailable('SwapKit is unavailable');
   }
-  if (error.status >= 400 && error.status < 500 && error.status !== 429) {
-    return ServiceError.badRequest(error.message);
-  }
 
-  logger.warn('swapkit returned an error', { status: error.status, code: error.code });
+  logger.warn('swapkit returned an error', {
+    status: error.status,
+    code: error.code,
+    message: error.message,
+  });
+  if (error.status >= 400 && error.status < 500 && error.status !== 429) {
+    return ServiceError.badRequest('SwapKit could not process this swap. Please try again.');
+  }
   return ServiceError.unavailable('SwapKit is unavailable');
 };
