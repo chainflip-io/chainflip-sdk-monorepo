@@ -20,8 +20,8 @@ export default class ServiceError extends Error {
     return new ServiceError(message, 503);
   }
 
-  static conflict(message: string, error: string): ServiceError {
-    return new ServiceError(message, 409, error);
+  static conflict(message: string, error: string, details?: Record<string, unknown>): ServiceError {
+    return new ServiceError(message, 409, error, details);
   }
 
   static tooManyRequests(message = 'Too many requests, please try again later'): ServiceError {
@@ -32,6 +32,8 @@ export default class ServiceError extends Error {
     message: string,
     readonly code: number,
     readonly error?: string,
+    // extra fields the client needs to act on the error, e.g. the new amounts of a changed quote
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
 
@@ -39,6 +41,7 @@ export default class ServiceError extends Error {
   }
 
   toJSON() {
-    return this.error ? { error: this.error, message: this.message } : { message: this.message };
+    if (!this.error) return { message: this.message };
+    return { error: this.error, message: this.message, ...this.details };
   }
 }

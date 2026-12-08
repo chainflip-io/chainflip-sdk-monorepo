@@ -180,16 +180,54 @@ describe('POST /third-party/swapkit/swap', () => {
     expect(res.body.expectedSwapInputAmount).toBe('1499900000000000000');
   });
 
-  it('rejects a swap whose payout floor is below the accepted minimum', async () => {
+  it('asks the user to confirm a swap whose payout floor dropped below the accepted minimum', async () => {
     mockSwapkit({
-      swap: () => ({ body: { ...swapResponse, expectedBuyAmountMaxSlippage: '0.04949999' } }),
+      swap: () => ({
+        body: {
+          ...swapResponse,
+          sellAmount: '1.4999',
+          expectedBuyAmount: '0.0498',
+          expectedBuyAmountMaxSlippage: '0.0493',
+          fees: [{ type: 'outbound', asset: 'BTC.BTC', amount: '0.0002' }],
+          meta: { assets: [{ asset: 'BTC.BTC', price: 100_000 }] },
+        },
+      }),
     });
 
     const res = await postSwap(walletSwap);
 
     expect(res.status).toBe(409);
-    expect(res.body.error).toBe('priceMoved');
+    expect(res.body).toEqual({
+      error: 'quoteChanged',
+      message: 'The minimum payout dropped since the quote, confirm the new amounts to continue',
+      routeId: 'route-1',
+      expectedSwapInputAmount: '1499900000000000000',
+      expectedSwapOutputAmount: '4980000',
+      expectedMinSwapOutputAmount: '4930000',
+      fees: [{ type: 'outbound', asset: 'BTC.BTC', amountWholeUnits: '0.0002', amountUsd: 20 }],
+    });
     expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts a payout floor within 0.1% of the accepted minimum', async () => {
+    mockSwapkit({
+      swap: () => ({ body: { ...swapResponse, expectedBuyAmountMaxSlippage: '0.04946' } }),
+    });
+
+    const res = await postSwap(walletSwap);
+
+    expect(res.status).toBe(200);
+  });
+
+  it('starts the swap once the user accepts the new minimum', async () => {
+    mockSwapkit({
+      swap: () => ({ body: { ...swapResponse, expectedBuyAmountMaxSlippage: '0.0493' } }),
+    });
+
+    const res = await postSwap({ ...walletSwap, minSwapOutputAmount: '4930000' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.expectedMinSwapOutputAmount).toBe('4930000');
   });
 
   it('is unavailable when swapkit returns an unreadable amount', async () => {
@@ -210,7 +248,7 @@ describe('POST /third-party/swapkit/swap', () => {
   });
 
   describe('from a wallet', () => {
-    it('requests a strict swap with the refund address defaulting to the sender', async () => {
+    it('requests a swap with the refund address defaulting to the sender', async () => {
       const calls = mockSwapkit();
 
       await postSwap(walletSwap);
@@ -221,7 +259,6 @@ describe('POST /third-party/swapkit/swap', () => {
           sourceAddress: '0xsender',
           destinationAddress: 'bc1qdest',
           refundAddress: '0xsender',
-          slippageSetting: 'STRICT',
         },
       ]);
     });
@@ -450,7 +487,6 @@ describe('POST /third-party/swapkit/swap', () => {
           destinationAddress: '0xdest',
           refundAddress: 'bc1qrefund',
           disableBuildTx: true,
-          slippageSetting: 'STRICT',
         },
       ]);
     });
@@ -506,15 +542,7 @@ describe('POST /third-party/swapkit/swap', () => {
     });
   });
 
-  it('does not enforce a strict floor for tron payouts', async () => {
-    const calls = mockSwapkit();
-
-    await postSwap({ ...walletSwap, destChain: 'Tron', destAsset: 'USDT', destAddress: 'TDest' });
-
-    expect(swapBodies(calls)[0]).not.toHaveProperty('slippageSetting');
-  });
-
-  it('accepts a tron payout whose floor dropped by the address activation', async () => {
+  it('asks the user to confirm a tron payout whose floor dropped by the address activation', async () => {
     mockSwapkit({
       swap: () => ({
         body: {
@@ -534,11 +562,18 @@ describe('POST /third-party/swapkit/swap', () => {
       minSwapOutputAmount: '16822497',
     });
 
-    expect(res.status).toBe(200);
-    expect(res.body.expectedMinSwapOutputAmount).toBe('16139836');
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({
+      error: 'quoteChanged',
+      expectedSwapInputAmount: '1500000000000000000',
+      expectedSwapOutputAmount: '16639006',
+      expectedMinSwapOutputAmount: '16139836',
+      fees: null,
+    });
+    expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
   });
 
-  it('does not enforce a strict floor for tron sells', async () => {
+  it('treats tron swaps like any other', async () => {
     const calls = mockSwapkit();
 
     await postSwap({ ...walletSwap, srcChain: 'Tron', srcAsset: 'USDT', sourceAddress: 'TSource' });
@@ -580,19 +615,36 @@ describe('POST /third-party/swapkit/swap', () => {
       expect(swapBodies(calls)).toHaveLength(1);
     });
 
-    it('fails when the new route pays less than the accepted minimum', async () => {
+    it('asks the user to confirm when the new route pays less than the accepted minimum', async () => {
+      let attempts = 0;
       const calls = mockSwapkit({
-        swap: expiredThenOk(),
-        quoteRoutes: [
-          { ...swapResponse, routeId: 'route-2', expectedBuyAmountMaxSlippage: '0.0494', fees: [] },
-        ],
+        swap: () => {
+          attempts += 1;
+          return attempts === 1
+            ? { status: 404, body: { error: 'swapRouteNotFound', message: 'not found' } }
+            : {
+                body: {
+                  ...swapResponse,
+                  routeId: 'route-2',
+                  expectedBuyAmount: '0.0495',
+                  expectedBuyAmountMaxSlippage: '0.0490',
+                },
+              };
+        },
       });
 
       const res = await postSwap(walletSwap);
 
       expect(res.status).toBe(409);
-      expect(res.body.error).toBe('priceMoved');
-      expect(swapBodies(calls)).toHaveLength(1);
+      expect(res.body).toMatchObject({
+        error: 'quoteChanged',
+        routeId: 'route-2',
+        expectedSwapInputAmount: '1500000000000000000',
+        expectedSwapOutputAmount: '4950000',
+        expectedMinSwapOutputAmount: '4900000',
+      });
+      expect(swapBodies(calls).map((body) => body?.routeId)).toEqual(['route-1', 'route-2']);
+      expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
     });
   });
 

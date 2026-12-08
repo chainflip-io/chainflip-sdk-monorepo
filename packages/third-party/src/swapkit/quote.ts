@@ -84,7 +84,7 @@ export const toAssetAndChain = (asset: ChainflipAsset) => ({
   asset: assetConstants[asset].symbol,
 });
 
-const toRouteFees = (fees: SwapkitFee[], prices: UsdPrices) =>
+export const toRouteFees = (fees: SwapkitFee[], prices: UsdPrices) =>
   fees.map((fee) => ({
     type: fee.type,
     asset: fee.asset,

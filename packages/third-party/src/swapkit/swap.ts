@@ -13,8 +13,10 @@ import { fetchUsdPrices, toPriceMap, toUsdValue } from './prices.js';
 import {
   quoteParamsSchema,
   quoteSwapkit,
+  type SwapkitFee,
   toAssetAndChain,
   toQuoteParams,
+  toRouteFees,
   usesDepositChannel,
 } from './quote.js';
 import { toBaseUnits as toBaseUnitsOrNull } from '../utils/amounts.js';
@@ -25,6 +27,8 @@ const DEPOSIT_CHANNEL_FALLBACK_TTL_MS = 24 * 60 * 60_000;
 
 const PRICE_MOVED_ERROR_CODES = ['outputBelowPublishedFloor', 'outputAmountDeviationTooHigh'];
 
+const PAYOUT_FLOOR_TOLERANCE_BPS = 10n;
+
 type SwapkitSwapResponse = {
   routeId: string;
   providers: string[];
@@ -34,6 +38,8 @@ type SwapkitSwapResponse = {
   expectedBuyAmount: string;
   expectedBuyAmountMaxSlippage: string;
   estimatedTime?: { total?: number };
+  fees?: SwapkitFee[];
+  warnings?: unknown[];
   txType?: string;
   tx?: unknown;
   approvalTx?: unknown;
@@ -95,10 +101,6 @@ const swapRequestSchema = quoteParamsSchema
 
 type SwapRequest = z.output<typeof swapRequestSchema>;
 
-const isTronSwap = (request: SwapRequest) =>
-  assetConstants[request.srcAsset].chain === 'Tron' ||
-  assetConstants[request.destAsset].chain === 'Tron';
-
 const postSwapkitSwap = (request: SwapRequest, routeId: string) =>
   swapkitFetch<SwapkitSwapResponse>('/v3/swap', {
     routeId,
@@ -106,7 +108,6 @@ const postSwapkitSwap = (request: SwapRequest, routeId: string) =>
     destinationAddress: request.destAddress,
     refundAddress: request.refundAddress,
     disableBuildTx: request.isDepositChannel || undefined,
-    slippageSetting: isTronSwap(request) ? undefined : 'STRICT',
   });
 
 const priceMovedError = () =>
@@ -115,9 +116,25 @@ const priceMovedError = () =>
     'priceMoved',
   );
 
-// swapkit keeps a quoted route for 5 minutes, so a swap started later needs a fresh quote. it
-// must come from the same providers and pay at least the minimum the user accepted, since
-// anything else needs the user's consent
+const isBelowAcceptedMinimum = (minSwapOutputAmount: bigint, request: SwapRequest) =>
+  minSwapOutputAmount * 10_000n <
+  request.minSwapOutputAmount * (10_000n - PAYOUT_FLOOR_TOLERANCE_BPS);
+
+type ChangedRoute = {
+  routeId: string;
+  expectedSwapInputAmount: string;
+  expectedSwapOutputAmount: string;
+  expectedMinSwapOutputAmount: string;
+  fees: ReturnType<typeof toRouteFees> | null;
+};
+
+const quoteChangedError = (route: ChangedRoute) =>
+  ServiceError.conflict(
+    'The minimum payout dropped since the quote, confirm the new amounts to continue',
+    'quoteChanged',
+    route,
+  );
+
 const requoteRouteId = async (request: SwapRequest) => {
   const { routes } = await quoteSwapkit(request);
   const route = routes.find(
@@ -128,15 +145,6 @@ const requoteRouteId = async (request: SwapRequest) => {
       'This route is no longer available, request a new quote',
       'routeUnavailable',
     );
-  }
-  if (BigInt(route.expectedMinSwapOutputAmount) < request.minSwapOutputAmount) {
-    logger.info('requoted swapkit route pays less than the accepted minimum', {
-      providers: request.providers,
-      acceptedMin: request.minSwapOutputAmount.toString(),
-      requotedMin: route.expectedMinSwapOutputAmount,
-      requotedExpected: route.expectedSwapOutputAmount,
-    });
-    throw priceMovedError();
   }
   return route.routeId;
 };
@@ -206,19 +214,28 @@ const assertSwapMatchesRequest = async (swap: SwapkitSwapResponse, request: Swap
 };
 
 const assertPayoutFloor = (swap: SwapkitSwapResponse, request: SwapRequest) => {
-  // tron addresses can have a lower payout floor because of activation fees
-  if (assetConstants[request.destAsset].chain === 'Tron') return;
-
   const minSwapOutputAmount = BigInt(
     toBaseUnits(swap.expectedBuyAmountMaxSlippage, request.destAsset),
   );
-  if (minSwapOutputAmount < request.minSwapOutputAmount) {
+  if (isBelowAcceptedMinimum(minSwapOutputAmount, request)) {
     logger.info('swapkit swap pays less than the accepted minimum', {
       routeId: swap.routeId,
       acceptedMin: request.minSwapOutputAmount.toString(),
       swapMin: minSwapOutputAmount.toString(),
+      providers: swap.providers,
+      sellAmount: swap.sellAmount,
+      expectedBuyAmount: swap.expectedBuyAmount,
+      expectedBuyAmountMaxSlippage: swap.expectedBuyAmountMaxSlippage,
+      fees: swap.fees,
+      warnings: swap.warnings,
     });
-    throw priceMovedError();
+    throw quoteChangedError({
+      routeId: swap.routeId,
+      expectedSwapInputAmount: toBaseUnits(swap.sellAmount, request.srcAsset),
+      expectedSwapOutputAmount: toBaseUnits(swap.expectedBuyAmount, request.destAsset),
+      expectedMinSwapOutputAmount: minSwapOutputAmount.toString(),
+      fees: swap.fees ? toRouteFees(swap.fees, toPriceMap(swap.meta?.assets)) : null,
+    });
   }
 };
 
