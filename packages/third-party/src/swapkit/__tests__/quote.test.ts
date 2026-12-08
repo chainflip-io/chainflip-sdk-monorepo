@@ -307,6 +307,22 @@ describe('POST /third-party/swapkit/quote', () => {
     expect(res.body).toEqual({ message: 'SwapKit is unavailable' });
   });
 
+  it('does not pass on swapkit rejecting the api key', async () => {
+    mockSwapkit(() => ({
+      status: 401,
+      body: {
+        error: 'apiKeyInvalid',
+        message: 'Invalid API key 00000000...',
+        data: { key: '00000000...' },
+      },
+    }));
+
+    const res = await postQuote(ethToBtc);
+
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ message: 'SwapKit is unavailable' });
+  });
+
   it('is unavailable without an api key', async () => {
     vi.stubEnv('THIRD_PARTY_SWAPKIT_API_KEY', '');
     const calls = mockSwapkit();
