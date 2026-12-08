@@ -512,6 +512,7 @@ describe('POST /third-party/swapkit/swap', () => {
       expectedSwapInputAmount: '1500000000000000000',
       expectedSwapOutputAmount: '16639006',
       expectedMinSwapOutputAmount: '16139836',
+      fees: null,
     });
     expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
   });

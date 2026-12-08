@@ -122,7 +122,7 @@ type ChangedRoute = {
   expectedSwapInputAmount: string;
   expectedSwapOutputAmount: string;
   expectedMinSwapOutputAmount: string;
-  fees: ReturnType<typeof toRouteFees>;
+  fees: ReturnType<typeof toRouteFees> | null;
 };
 
 // fees can rise between the quote and the swap, e.g. an address that has no token account on
@@ -234,7 +234,7 @@ const assertPayoutFloor = (swap: SwapkitSwapResponse, request: SwapRequest) => {
       expectedSwapInputAmount: toBaseUnits(swap.sellAmount, request.srcAsset),
       expectedSwapOutputAmount: toBaseUnits(swap.expectedBuyAmount, request.destAsset),
       expectedMinSwapOutputAmount: minSwapOutputAmount.toString(),
-      fees: toRouteFees(swap.fees ?? [], toPriceMap(swap.meta?.assets)),
+      fees: swap.fees ? toRouteFees(swap.fees, toPriceMap(swap.meta?.assets)) : null,
     });
   }
 };
