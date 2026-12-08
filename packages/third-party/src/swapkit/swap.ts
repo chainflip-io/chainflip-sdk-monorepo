@@ -125,9 +125,6 @@ type ChangedRoute = {
   fees: ReturnType<typeof toRouteFees> | null;
 };
 
-// fees can rise between the quote and the swap, e.g. an address that has no token account on
-// solana or is not activated on tron. the user gets the new amounts to confirm, and confirms by
-// requesting the swap again with this route and minimum
 const quoteChangedError = (route: ChangedRoute) =>
   ServiceError.conflict(
     'The minimum payout dropped since the quote, confirm the new amounts to continue',
