@@ -136,6 +136,12 @@ const postSwap = async (body: object) => {
     .send(body);
 };
 
+const spyOnErrorLog = async () => {
+  vi.stubEnv('CHAINFLIP_NETWORK', 'mainnet');
+  const { default: logger } = await import('../../logger.js');
+  return vi.spyOn(logger, 'error');
+};
+
 describe('POST /third-party/swapkit/swap', () => {
   beforeEach(() => {
     vi.resetModules();
@@ -149,6 +155,7 @@ describe('POST /third-party/swapkit/swap', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it.each([
@@ -339,6 +346,46 @@ describe('POST /third-party/swapkit/swap', () => {
         txType: 'EVM',
         tx: evmTx,
         approvalTx: evmTx,
+        txSignature: null,
+      });
+    });
+
+    it("passes on swapkit's signature of the transaction", async () => {
+      const txSignature = {
+        signedTx: 'ZGlnZXN0',
+        signedTxString: '{"data":"0x"}',
+        signature: 'c2lnbmF0dXJl',
+      };
+      mockSwapkit({
+        swap: () => ({ body: { ...swapResponse, meta: txSignature } }),
+      });
+
+      const res = await postSwap(walletSwap);
+
+      expect(res.body.txSignature).toEqual(txSignature);
+    });
+
+    it('passes on no signature when swapkit sent only part of it', async () => {
+      mockSwapkit({
+        swap: () => ({
+          body: { ...swapResponse, meta: { signedTx: 'ZGlnZXN0' } },
+        }),
+      });
+
+      const res = await postSwap(walletSwap);
+
+      expect(res.body.txSignature).toBeNull();
+    });
+
+    it('logs an error when swapkit sends a transaction without a signature', async () => {
+      mockSwapkit();
+      const error = await spyOnErrorLog();
+
+      await postSwap(walletSwap);
+
+      expect(error).toHaveBeenCalledWith('swapkit returned an unsigned transaction', {
+        routeId: 'route-1',
+        providers: ['NEAR'],
       });
     });
 
@@ -406,6 +453,15 @@ describe('POST /third-party/swapkit/swap', () => {
           slippageSetting: 'STRICT',
         },
       ]);
+    });
+
+    it('does not expect a signature without a built transaction', async () => {
+      mockSwapkit({ swap: () => ({ body: depositSwapResponse }) });
+      const error = await spyOnErrorLog();
+
+      await postSwap(depositSwap);
+
+      expect(error).not.toHaveBeenCalled();
     });
 
     it('returns and stores the deposit channel', async () => {
