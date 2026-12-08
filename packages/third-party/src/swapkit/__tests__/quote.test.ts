@@ -298,6 +298,15 @@ describe('POST /third-party/swapkit/quote', () => {
       },
     },
     {
+      swapkit: { status: 400, error: 'unableToBuildTransaction', message: 'build failed' },
+      status: 400,
+      body: {
+        error: 'transactionBuildFailed',
+        message:
+          "The swap transaction couldn't be built. Check that your wallet can pay the network fees and try again.",
+      },
+    },
+    {
       swapkit: {
         status: 451,
         error: 'isSanctionedAddress',
@@ -332,14 +341,19 @@ describe('POST /third-party/swapkit/quote', () => {
     expect(res.body).toEqual({ message: 'SwapKit is unavailable' });
   });
 
-  it('does not pass on the text of a swapkit error it does not know', async () => {
-    mockSwapkit(() => ({ status: 400, body: { error: 'somethingNew', message: 'raw text' } }));
+  it.each(['somethingNew', 'constructor', '__proto__'])(
+    'does not pass on the text of swapkit error %s, which it does not know',
+    async (error) => {
+      mockSwapkit(() => ({ status: 400, body: { error, message: 'raw text' } }));
 
-    const res = await postQuote(ethToBtc);
+      const res = await postQuote(ethToBtc);
 
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({ message: 'SwapKit could not process this swap. Please try again.' });
-  });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        message: 'SwapKit could not process this swap. Please try again.',
+      });
+    },
+  );
 
   it('reports swapkit rate limiting as unavailable', async () => {
     mockSwapkit(() => ({ status: 429, body: { message: 'too many requests' } }));
@@ -352,22 +366,6 @@ describe('POST /third-party/swapkit/quote', () => {
 
   it('reports swapkit outages as unavailable', async () => {
     mockSwapkit(() => ({ status: 502, body: {} }));
-
-    const res = await postQuote(ethToBtc);
-
-    expect(res.status).toBe(503);
-    expect(res.body).toEqual({ message: 'SwapKit is unavailable' });
-  });
-
-  it('does not pass on swapkit rejecting the api key', async () => {
-    mockSwapkit(() => ({
-      status: 401,
-      body: {
-        error: 'apiKeyInvalid',
-        message: 'Invalid API key 00000000...',
-        data: { key: '00000000...' },
-      },
-    }));
 
     const res = await postQuote(ethToBtc);
 

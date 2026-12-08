@@ -52,7 +52,7 @@ export const swapkitFetch = async <T>(path: string, body?: unknown): Promise<T> 
 };
 
 // codes the user can act on get our own wording, so swapkit's text never reaches the client
-const userErrors: Record<string, { status: number; error: string; message: string }> = {
+const userErrors: Partial<Record<string, { status: number; error: string; message: string }>> = {
   invalidDestinationAddress: {
     status: 400,
     error: 'invalidDestinationAddress',
@@ -77,8 +77,9 @@ const userErrors: Record<string, { status: number; error: string; message: strin
   },
   unableToBuildTransaction: {
     status: 400,
-    error: 'insufficientGas',
-    message: "Your wallet doesn't have enough funds to pay the network fees.",
+    error: 'transactionBuildFailed',
+    message:
+      "The swap transaction couldn't be built. Check that your wallet can pay the network fees and try again.",
   },
   sellAssetAmountTooSmall: {
     status: 400,
@@ -115,7 +116,8 @@ const ourErrorCodes = [
 export const toServiceError = (error: unknown): unknown => {
   if (!(error instanceof SwapkitApiError)) return error;
 
-  const userError = error.code ? userErrors[error.code] : undefined;
+  const userError =
+    error.code && Object.hasOwn(userErrors, error.code) ? userErrors[error.code] : undefined;
   if (userError) return new ServiceError(userError.message, userError.status, userError.error);
 
   if (error.status === 401 || ourErrorCodes.includes(error.code ?? '')) {
