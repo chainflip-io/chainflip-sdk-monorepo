@@ -143,7 +143,18 @@ describe('third-party server', () => {
     });
   });
 
-  describe.each(['backspin', 'sisyphos', 'perseverance'])('on %s', (network) => {
+  describe('on backspin', () => {
+    it('serves the routes', async () => {
+      const res = await request(await loadApp('backspin'))
+        .get('/third-party/swapkit/status/123')
+        .set('cf-connecting-ip', CLIENT_IP);
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ message: 'swap request not found' });
+    });
+  });
+
+  describe.each(['sisyphos', 'perseverance'])('on %s', (network) => {
     it.each([
       ['post', '/third-party/swapkit/quote'],
       ['post', '/third-party/swapkit/swap'],

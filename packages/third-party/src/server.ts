@@ -48,8 +48,11 @@ app.setNotFoundHandler(() => {
 
 app.get('/healthcheck', async () => 'OK');
 
-// third-party providers only route real mainnet funds, so test networks don't serve these routes
-if (env.CHAINFLIP_NETWORK === 'mainnet') {
+// third-party providers only route real mainnet funds, so public test networks don't serve these
+// routes. backspin is internal and serves them for frontend QA (still with real mainnet funds)
+const ROUTED_NETWORKS = new Set<typeof env.CHAINFLIP_NETWORK>(['mainnet', 'backspin']);
+
+if (ROUTED_NETWORKS.has(env.CHAINFLIP_NETWORK)) {
   app.register(
     async (thirdParty) => {
       thirdParty.addHook('onRequest', createIpBlacklist());

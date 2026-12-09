@@ -54,7 +54,7 @@ COPY --from=builder /app/packages/third-party/node_modules ./node_modules
 COPY --from=builder /app/packages/third-party/dist ./dist
 COPY --from=builder /app/packages/third-party/prisma ./prisma
 COPY --from=builder /app/packages/third-party/package.json /app/packages/third-party/prisma.config.ts ./
-COPY --from=builder /app/packages/third-party/.env.mainnet ./
+COPY --from=builder /app/packages/third-party/.env.* ./
 
 # numeric so that k8s `runAsNonRoot` can verify it
 USER 1000:1000

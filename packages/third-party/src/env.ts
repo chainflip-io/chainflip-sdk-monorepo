@@ -24,7 +24,7 @@ const thirdPartyDatabaseUrl = envVar
 const optionalBoolean = envVar.optional().transform((value) => value?.toUpperCase() === 'TRUE');
 
 const schema = z.object({
-  // the routes are only served on mainnet, see server.ts
+  // the routes are only served on mainnet and backspin, see server.ts
   CHAINFLIP_NETWORK: z.enum(['backspin', 'sisyphos', 'perseverance', 'mainnet']),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
   THIRD_PARTY_APP_PORT: envVar.default('8080').transform(Number),
