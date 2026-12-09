@@ -531,9 +531,48 @@ describe(`trackSwapkitSwaps`, () => {
     });
   });
 
+  it('records a refund from a settled leg near marks refunded', async () => {
+    mockTrack({
+      body: {
+        status: 'refunded',
+        trackingStatus: 'refunded',
+        hash: DEPOSIT_HASH,
+        fromAmount: '0.0001',
+        toAmount: '0.00006691',
+        legs: [
+          {
+            status: 'completed',
+            trackingStatus: 'completed',
+            hash: DEPOSIT_HASH,
+            toAsset: 'BTC.BTC',
+            toAmount: '0.0001',
+            finalisedAt: 1_796_307_604,
+          },
+          {
+            status: 'refunded',
+            trackingStatus: 'refunded',
+            hash: '6dNvJ29orDcTMPFXT622Naoe4tUEqPFQKQmiYUwumdFv',
+            toAsset: 'BTC.BTC',
+            toAmount: '0.00006691',
+            finalisedAt: 1_796_311_210,
+          },
+        ],
+      },
+    });
+
+    await runTracker(depositRequest);
+
+    expect(upsertedSwap().update).toMatchObject({ status: 'REFUNDED', refundAmount: '6691' });
+  });
+
   it.each([
     ['pending', { status: 'pending', hash: 'refund-hash' }],
     ['not started', { status: 'not_started', hash: PLACEHOLDER_HASH }],
+    ['refunded but not settled', { status: 'refunded', hash: 'refund-hash' }],
+    [
+      'refunded with a placeholder hash',
+      { status: 'refunded', hash: PLACEHOLDER_HASH, finalisedAt: 1_796_311_210 },
+    ],
   ])('leaves the refund amount unset while the refund leg is %s', async (_, refundLeg) => {
     mockTrack({
       body: {
