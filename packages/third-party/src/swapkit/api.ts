@@ -2,6 +2,7 @@ import env from '../env.js';
 import logger, { inspectError } from '../logger.js';
 import ServiceError from '../utils/ServiceError.js';
 
+const SWAPKIT_API_URL = 'https://api.swapkit.dev';
 const REQUEST_TIMEOUT_MS = 10_000;
 
 export class SwapkitApiError extends Error {
@@ -20,7 +21,7 @@ export const swapkitFetch = async <T>(path: string, body?: unknown): Promise<T> 
 
   let response: Response;
   try {
-    response = await fetch(`${env.THIRD_PARTY_SWAPKIT_API_URL}${path}`, {
+    response = await fetch(`${SWAPKIT_API_URL}${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: {
         'content-type': 'application/json',
