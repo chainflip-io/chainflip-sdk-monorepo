@@ -84,6 +84,14 @@ const track = (request: ThirdPartySwapRequest) => fetchTrack(getTrackBody(reques
 // legs that have not happened yet carry an all-zero placeholder hash
 const realHash = (hash: string | undefined) => (hash && !/^(0x)?0*$/i.test(hash) ? hash : null);
 
+// a leg carries an estimated amount until it has been paid. near marks a paid refund leg refunded
+// rather than completed, and only a refund leg that has settled carries a finalisation time
+const isPaidLeg = (leg: SwapkitTrackLeg) =>
+  Boolean(
+    realHash(leg.hash) &&
+      (leg.status === 'completed' || (leg.status === 'refunded' && toDate(leg.finalisedAt))),
+  );
+
 const findDepositHash = (tracked: SwapkitTrackResponse) =>
   realHash(tracked.hash) ?? tracked.legs?.map((leg) => realHash(leg.hash)).find(Boolean) ?? null;
 
@@ -157,9 +165,8 @@ const buildSwapData = async (request: TrackedRequest, tracked: SwapkitTrackRespo
     const sellAsset = identifiers.get(srcAsset)?.toLowerCase();
     // swapkit has no refund field, a refund is the leg that pays the sell asset back out
     const leg = tracked.legs?.slice(1).findLast((l) => l.toAsset?.toLowerCase() === sellAsset);
-    // a leg carries an estimated amount until it has been paid, and storing a refund amount ends
-    // tracking, so only a paid leg counts
-    if (leg?.status === 'completed' && realHash(leg.hash)) refundLeg = leg;
+    // storing a refund amount ends tracking, so only a paid leg counts
+    if (leg && isPaidLeg(leg)) refundLeg = leg;
   }
 
   return {
