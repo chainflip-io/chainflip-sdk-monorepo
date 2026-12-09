@@ -113,7 +113,7 @@ const toSwapStatus = (tracked: SwapkitTrackResponse): ThirdPartySwapStatus => {
 
 const getAffiliateFeeBps = (tracked: SwapkitTrackResponse) => {
   const fees = tracked.meta?.fees?.filter((fee) => fee.type === 'affiliate');
-  if (!fees?.length) return null;
+  if (!fees?.length || fees.some((fee) => fee.amountBps === undefined)) return null;
   return fees.reduce((sum, fee) => sum + (fee.amountBps ?? 0), 0);
 };
 
@@ -126,12 +126,20 @@ const feeTypes = new Map<string, ThirdPartySwapFeeType>([
   ['network', 'NETWORK'],
 ]);
 
-const toFeeRows = (fees: SwapkitTrackedFee[], prices: UsdPrices) =>
+// swapkit has reported fees in the wrong asset, a fee is never worth more than what was swapped
+const toFeeUsdValue = (fee: SwapkitTrackedFee, prices: UsdPrices, inputUsd: number | null) => {
+  const value = toUsdValue(fee.amount, prices.get(fee.asset.toLowerCase()));
+  if (value === null || inputUsd === null || value <= inputUsd) return value;
+  logger.warn('left unvalued a swapkit fee worth more than its swap', { fee, inputUsd });
+  return null;
+};
+
+const toFeeRows = (fees: SwapkitTrackedFee[], prices: UsdPrices, inputUsd: number | null) =>
   fees.map((fee) => ({
     type: feeTypes.get(fee.type) ?? 'OTHER',
     asset: fee.asset,
     amountWholeUnits: fee.amount,
-    amountUsd: toUsdValue(fee.amount, prices.get(fee.asset.toLowerCase())),
+    amountUsd: toFeeUsdValue(fee, prices, inputUsd),
     amountBps: fee.amountBps ?? null,
     protocol: fee.protocol ?? null,
   }));
@@ -144,12 +152,42 @@ const completeDcaProgress = (swap: ThirdPartySwap | null, status: ThirdPartySwap
   return { dcaExecutedChunksCount: swap.dcaTotalChunks - (swap.dcaRefundedChunksCount ?? 0) };
 };
 
+// for values that are not critical, so continue if it fails
+const loadIdentifiersLeniently = async () => {
+  try {
+    return (await getSwapkitAssets()).identifiers;
+  } catch (error) {
+    logger.warn('failed to load swapkit assets', { error: inspectError(error) });
+    return new Map<ChainflipAsset, string>();
+  }
+};
+
+const isPositive = (amount: string | undefined) => Boolean(amount && Number(amount) > 0);
+
+// some routes (maya) report an input of 0, while the deposit leg holds the amount paid in
+const findDepositLegAmount = (tracked: SwapkitTrackResponse, sellAsset: string | undefined) => {
+  const deposit = tracked.legs?.[0];
+  if (!sellAsset || deposit?.fromAsset?.toLowerCase() !== sellAsset) return undefined;
+  return [deposit.fromAmount, deposit.toAmount].find(isPositive);
+};
+
 const buildSwapData = async (request: TrackedRequest, tracked: SwapkitTrackResponse) => {
   const srcAsset = toChainflipAsset(request.srcChain, request.srcAsset);
   const destAsset = toChainflipAsset(request.destChain, request.destAsset);
   const status = toSwapStatus(tracked);
   const isRefund = status === 'REFUNDED' || status === 'PARTIALLY_REFUNDED';
   const isCompleted = status === 'COMPLETED' || status === 'FAILED' || isRefund;
+
+  // the asset list is only loaded when a leg has to be matched against the sell asset
+  const swapInputAmount = toBaseUnits(
+    isPositive(tracked.fromAmount)
+      ? tracked.fromAmount
+      : findDepositLegAmount(
+          tracked,
+          (await loadIdentifiersLeniently()).get(srcAsset)?.toLowerCase(),
+        ),
+    srcAsset,
+  );
 
   let refundLeg: SwapkitTrackLeg | undefined;
   if (isRefund) {
@@ -164,15 +202,18 @@ const buildSwapData = async (request: TrackedRequest, tracked: SwapkitTrackRespo
 
   return {
     status,
-    swapInputAmount: toBaseUnits(tracked.fromAmount, srcAsset),
+    swapInputAmount,
     swapOutputAmount:
       status === 'COMPLETED' || status === 'PARTIALLY_REFUNDED'
         ? toBaseUnits(tracked.toAmount, destAsset)
         : null,
     refundAmount: toBaseUnits(refundLeg?.toAmount, srcAsset),
-    // a partial refund reads as a large slippage, so it is only meaningful on a full fill
+    // swapkit measures slippage against the quote, so a partial refund or a deposit of another
+    // amount than quoted reads as slippage. it is only meaningful on a full fill of the quote
     effectiveSlippagePercent:
-      status === 'COMPLETED' && tracked.realizedSlippageBps !== undefined
+      status === 'COMPLETED' &&
+      tracked.realizedSlippageBps !== undefined &&
+      swapInputAmount === request.expectedSwapInputAmount.toFixed()
         ? tracked.realizedSlippageBps / 100
         : null,
     effectiveAffiliateFeeBps: getAffiliateFeeBps(tracked),
@@ -198,16 +239,6 @@ const isComplete = ({ status, refundAmount }: SwapData) =>
   !IN_PROGRESS_STATUSES.includes(status) &&
   !((status === 'REFUNDED' || status === 'PARTIALLY_REFUNDED') && refundAmount === null);
 
-// non-critical, so continue if it fails
-const loadIdentifiersForPricing = async () => {
-  try {
-    return (await getSwapkitAssets()).identifiers;
-  } catch (error) {
-    logger.warn('failed to load swapkit assets to price a swap', { error: inspectError(error) });
-    return new Map<ChainflipAsset, string>();
-  }
-};
-
 const getCompletedSwapPrices = async (
   request: TrackedRequest,
   tracked: SwapkitTrackResponse,
@@ -215,7 +246,7 @@ const getCompletedSwapPrices = async (
 ) => {
   const srcAsset = toChainflipAsset(request.srcChain, request.srcAsset);
   const destAsset = toChainflipAsset(request.destChain, request.destAsset);
-  const identifiers = await loadIdentifiersForPricing();
+  const identifiers = await loadIdentifiersLeniently();
   const srcId = identifiers.get(srcAsset) ?? '';
   const destId = identifiers.get(destAsset) ?? '';
   const feeAssets = tracked.meta?.fees?.map((fee) => fee.asset) ?? [];
@@ -293,9 +324,10 @@ const trackRequest = async (request: TrackedRequest) => {
   const data = await buildSwapData(request, tracked);
   const { prices, usd } = isComplete(data)
     ? await getCompletedSwapPrices(request, tracked, data)
-    : { prices: new Map<string, number>(), usd: {} };
+    : { prices: new Map<string, number>(), usd: undefined };
   // swapkit leaves fees out until some have settled, so an absent list keeps the stored ones
-  const fees = tracked.meta?.fees && toFeeRows(tracked.meta.fees, prices);
+  const fees =
+    tracked.meta?.fees && toFeeRows(tracked.meta.fees, prices, usd?.swapInputAmountUsd ?? null);
   await prisma.thirdPartySwap.upsert({
     where: { swapRequestId: request.id },
     create: {

@@ -21,6 +21,8 @@ export type SwapkitTrackLeg = {
   status?: SwapkitTrackStatus;
   trackingStatus?: string;
   hash?: string;
+  fromAsset?: string;
+  fromAmount?: string;
   toAsset?: string;
   toAmount?: string;
   finalisedAt?: number;
