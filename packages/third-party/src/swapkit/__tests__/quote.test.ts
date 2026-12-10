@@ -50,12 +50,12 @@ const quoteRoute = {
   },
 };
 
-type MockResponse = { status?: number; body: unknown };
+type MockResponse = { status?: number; body?: unknown; raw?: string; headers?: HeadersInit };
 
 const mockSwapkit = (quote: () => MockResponse = () => ({ body: { routes: [quoteRoute] } })) => {
   const calls: { path: string; body: Record<string, unknown> | undefined }[] = [];
-  const respond = ({ status = 200, body }: MockResponse) =>
-    new Response(JSON.stringify(body), { status });
+  const respond = ({ status = 200, body, raw, headers }: MockResponse) =>
+    new Response(raw ?? JSON.stringify(body), { status, headers });
 
   vi.stubGlobal(
     'fetch',
@@ -387,6 +387,63 @@ describe('POST /third-party/swapkit/quote', () => {
       code: undefined,
       swapkitMessage: 'too many requests',
     });
+  });
+
+  it('logs the raw response of an error without swapkit error fields, without passing it on', async () => {
+    vi.stubEnv('CHAINFLIP_NETWORK', 'mainnet');
+    const { default: logger } = await import('../../logger.js');
+    const warn = vi.spyOn(logger, 'warn');
+    mockSwapkit(() => ({
+      status: 403,
+      raw: '<html>\n  <title>Attention Required!</title>\n  Sorry, you have been blocked\n</html>',
+      headers: { server: 'cloudflare', 'cf-ray': '8f00aa11bb22cc33-FRA' },
+    }));
+
+    const res = await postQuote(ethToBtc);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ message: 'SwapKit could not process this swap. Please try again.' });
+    expect(warn).toHaveBeenCalledWith('swapkit returned an error', {
+      path: '/v3/quote',
+      status: 403,
+      code: undefined,
+      swapkitMessage: 'SwapKit request to /v3/quote failed',
+      raw: {
+        body: '<html> <title>Attention Required!</title> Sorry, you have been blocked </html>',
+        server: 'cloudflare',
+        cfRay: '8f00aa11bb22cc33-FRA',
+      },
+    });
+  });
+
+  it('truncates a long raw error response in the logs', async () => {
+    vi.stubEnv('CHAINFLIP_NETWORK', 'mainnet');
+    const { default: logger } = await import('../../logger.js');
+    const warn = vi.spyOn(logger, 'warn');
+    mockSwapkit(() => ({ status: 403, raw: 'x'.repeat(1000) }));
+
+    await postQuote(ethToBtc);
+
+    expect(warn).toHaveBeenCalledWith(
+      'swapkit returned an error',
+      expect.objectContaining({
+        raw: { body: 'x'.repeat(300), server: undefined, cfRay: undefined },
+      }),
+    );
+  });
+
+  it('does not log a raw response when swapkit sends its error fields', async () => {
+    vi.stubEnv('CHAINFLIP_NETWORK', 'mainnet');
+    const { default: logger } = await import('../../logger.js');
+    const warn = vi.spyOn(logger, 'warn');
+    mockSwapkit(() => ({ status: 400, body: { error: 'somethingNew', message: 'raw text' } }));
+
+    await postQuote(ethToBtc);
+
+    expect(warn).toHaveBeenCalledWith(
+      'swapkit returned an error',
+      expect.not.objectContaining({ raw: expect.anything() }),
+    );
   });
 
   it('is unavailable without an api key', async () => {
