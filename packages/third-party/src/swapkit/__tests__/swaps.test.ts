@@ -202,10 +202,10 @@ describe('GET /third-party/swapkit/swaps', () => {
       {
         swapRequest: {
           OR: [
-            { srcAddress: '0xdest' },
-            { destAddress: '0xdest' },
-            { refundAddress: '0xdest' },
-            { depositAddress: '0xdest' },
+            { srcAddress: { in: ['0xdest'] } },
+            { destAddress: { in: ['0xdest'] } },
+            { refundAddress: { in: ['0xdest'] } },
+            { depositAddress: { in: ['0xdest'] } },
           ],
         },
       },
@@ -237,6 +237,36 @@ describe('GET /third-party/swapkit/swaps', () => {
 
     expect(res.status).toBe(400);
     expect(prismaMock.thirdPartySwap.findMany).not.toHaveBeenCalled();
+  });
+
+  it('matches an evm address however it was capitalised', async () => {
+    await listSwaps('?address=0x5AAEB6053F3E94C9B9A09F33669435E7EF1BEAED');
+
+    const spellings = [
+      '0x5AAEB6053F3E94C9B9A09F33669435E7EF1BEAED',
+      '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed',
+      '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed',
+    ];
+    expect(lastWhere()).toContainEqual({
+      swapRequest: {
+        OR: [
+          { srcAddress: { in: spellings } },
+          { destAddress: { in: spellings } },
+          { refundAddress: { in: spellings } },
+          { depositAddress: { in: spellings } },
+        ],
+      },
+    });
+  });
+
+  it('matches other addresses only as given', async () => {
+    await listSwaps('?address=bc1qRefund');
+
+    expect(lastWhere()).toContainEqual(
+      expect.objectContaining({
+        swapRequest: { OR: expect.arrayContaining([{ srcAddress: { in: ['bc1qRefund'] } }]) },
+      }),
+    );
   });
 
   it('queries a repeated filter value once', async () => {

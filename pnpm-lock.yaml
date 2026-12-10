@@ -491,6 +491,9 @@ importers:
       '@fastify/cors':
         specifier: ^11.4.3
         version: 11.4.3
+      '@noble/hashes':
+        specifier: ^2.4.0
+        version: 2.4.0
       '@prisma/adapter-pg':
         specifier: ^7.10.0
         version: 7.10.0

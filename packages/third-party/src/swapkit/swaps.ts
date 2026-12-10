@@ -9,6 +9,7 @@ import prisma, {
   type ThirdPartySwap,
   type ThirdPartySwapRequest,
 } from '../prisma.js';
+import { getAddressSpellings } from '../utils/addresses.js';
 import ServiceError from '../utils/ServiceError.js';
 
 // a swap is finished on the write that stops the tracker polling it (see `isComplete` in
@@ -114,6 +115,17 @@ const inputUsdFilter = (filter: { gte: number } | { lte: number }) => ({
   ],
 });
 
+const addressFilter = (spellings: string[]) => ({
+  swapRequest: {
+    OR: [
+      { srcAddress: { in: spellings } },
+      { destAddress: { in: spellings } },
+      { refundAddress: { in: spellings } },
+      { depositAddress: { in: spellings } },
+    ],
+  },
+});
+
 const buildWhere = (q: Query): Prisma.ThirdPartySwapWhereInput => {
   const filters: (Prisma.ThirdPartySwapWhereInput | undefined | false)[] = [
     { swapRequest: { provider: 'SWAPKIT' } },
@@ -130,16 +142,7 @@ const buildWhere = (q: Query): Prisma.ThirdPartySwapWhereInput => {
     q.status && { status: { in: q.status } },
     assetFilter(q.srcAsset, (srcChain, srcAsset) => ({ srcChain, srcAsset })),
     assetFilter(q.destAsset, (destChain, destAsset) => ({ destChain, destAsset })),
-    q.address !== undefined && {
-      swapRequest: {
-        OR: [
-          { srcAddress: q.address },
-          { destAddress: q.address },
-          { refundAddress: q.address },
-          { depositAddress: q.address },
-        ],
-      },
-    },
+    q.address !== undefined && addressFilter(getAddressSpellings(q.address)),
     q.minInputUsd !== undefined && inputUsdFilter({ gte: q.minInputUsd }),
     q.maxInputUsd !== undefined && inputUsdFilter({ lte: q.maxInputUsd }),
   ];
