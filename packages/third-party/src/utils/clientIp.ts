@@ -12,6 +12,8 @@ export const getClientIp = (req: FastifyRequest) => {
   if (typeof ip === 'string') return ip;
   if (env.NODE_ENV === 'development') return req.ip;
 
-  if (env.CHAINFLIP_NETWORK !== 'mainnet') return firstForwardedIp(req) ?? req.ip;
+  // backspin is only reachable over the VPN, through traefik without cloudflare, so the forwarded
+  // header is trusted there. never on public networks, where clients could spoof it
+  if (env.CHAINFLIP_NETWORK === 'backspin') return firstForwardedIp(req) ?? req.ip;
   return undefined;
 };
