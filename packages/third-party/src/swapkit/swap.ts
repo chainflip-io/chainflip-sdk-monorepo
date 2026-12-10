@@ -108,6 +108,7 @@ const postSwapkitSwap = (request: SwapRequest, routeId: string) =>
     destinationAddress: request.destAddress,
     refundAddress: request.refundAddress,
     disableBuildTx: request.isDepositChannel || undefined,
+    disableBalanceCheck: request.isDepositChannel || undefined,
   });
 
 const priceMovedError = () =>
