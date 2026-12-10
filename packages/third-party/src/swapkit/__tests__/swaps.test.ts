@@ -226,6 +226,8 @@ describe('GET /third-party/swapkit/swaps', () => {
 
   it.each([
     ['a malformed cursor', '?cursor=yesterday'],
+    ['a cursor past the last valid date', '?cursor=8640000000000001-1'],
+    ['a cursor id past the bigint range', '?cursor=1796903800000-9223372036854775808'],
     ['an unknown status', '?status=DONE'],
     ['an unknown asset', '?srcAsset=Pepe'],
     ['a malformed time', '?from=yesterday'],
@@ -235,6 +237,16 @@ describe('GET /third-party/swapkit/swaps', () => {
 
     expect(res.status).toBe(400);
     expect(prismaMock.thirdPartySwap.findMany).not.toHaveBeenCalled();
+  });
+
+  it('queries a repeated filter value once', async () => {
+    await listSwaps(`?srcAsset=${Array(1000).fill('Btc').join(',')}&status=PENDING,PENDING`);
+
+    expect(lastWhere()).toEqual([
+      { swapRequest: { provider: 'SWAPKIT' } },
+      { status: { in: ['PENDING'] } },
+      { OR: [{ swapRequest: { srcChain: 'Bitcoin', srcAsset: 'BTC' } }] },
+    ]);
   });
 
   it('marks a refund as finished only once the refund is paid', async () => {

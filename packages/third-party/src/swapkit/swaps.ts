@@ -23,19 +23,29 @@ const isFinished: Prisma.ThirdPartySwapWhereInput = {
   ],
 };
 
+const MAX_BIGINT = 2n ** 63n - 1n;
+
 // `<unix ms>-<swap id>`: the start time a page ends at, and the id that breaks ties at that time
 const cursorSchema = z
   .string()
-  .regex(/^\d+-\d+$/, 'invalid cursor')
-  .transform((cursor) => {
+  .regex(/^\d{1,16}-\d{1,19}$/, 'invalid cursor')
+  .transform((cursor, ctx) => {
     const [time, id] = cursor.split('-');
-    return { time: new Date(Number(time)), id: BigInt(id) };
+    const cursorTime = new Date(Number(time));
+    const cursorId = BigInt(id);
+    // out of range values would reach postgres and fail there rather than as a bad request
+    if (Number.isNaN(cursorTime.getTime()) || cursorId > MAX_BIGINT) {
+      ctx.addIssue({ code: 'custom', message: 'invalid cursor' });
+      return z.NEVER;
+    }
+    return { time: cursorTime, id: cursorId };
   });
 
+// each value becomes a clause of the query, so repeats are dropped rather than queried
 const csv = <T extends z.ZodType<string, string>>(item: T) =>
   z
     .string()
-    .transform((value) => value.split(',').filter(Boolean))
+    .transform((value) => [...new Set(value.split(',').filter(Boolean))])
     .pipe(z.array(item).min(1))
     .optional();
 
