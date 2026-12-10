@@ -92,6 +92,8 @@ model ThirdPartySwapRequest {
   swap                        ThirdPartySwap?
 
   @@unique([provider, depositChannelId])
+  // the swap list also matches the four addresses on lower(), through expression indexes that only
+  // exist in the migrations (`*_lower_idx`) because prisma can't express them
   @@index([depositAddress])
   @@index([routeId])
   @@index([srcAddress])
@@ -134,6 +136,7 @@ model ThirdPartySwap {
 
   @@index([srcChain, txRef])
   @@index([status, updatedAt])
+  @@index([createdAt, id])
   @@map("ThirdPartySwaps")
   @@schema("third_party")
 }

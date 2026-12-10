@@ -4,6 +4,7 @@ import { getSupportedAssets } from './assets.js';
 import { getSwapkitQuote } from './quote.js';
 import { getSwapkitStatus } from './status.js';
 import { requestSwapkitSwap, submitSwapkitTx } from './swap.js';
+import { listSwapkitSwaps } from './swaps.js';
 import { maintenanceMode } from '../middlewares/maintenanceMode.js';
 
 const router: FastifyPluginAsync = async (app) => {
@@ -32,6 +33,8 @@ const router: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { id: string } }>('/status/:id', async (req) =>
     getSwapkitStatus(req.params.id),
   );
+
+  app.get('/swaps', async (req) => listSwapkitSwaps(req.query));
 };
 
 export default router;
