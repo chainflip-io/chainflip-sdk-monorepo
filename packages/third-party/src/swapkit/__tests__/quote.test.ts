@@ -246,14 +246,17 @@ describe('POST /third-party/swapkit/quote', () => {
     expect(res.body.routes[0].originType).toBe('WALLET');
   });
 
-  it('returns no routes when swapkit finds none', async () => {
-    mockSwapkit(() => ({ status: 400, body: { error: 'noRoutesFound', message: 'none' } }));
+  it.each(['noRoutesFound', 'blackListAsset'])(
+    'returns no routes for swapkit %s',
+    async (error) => {
+      mockSwapkit(() => ({ status: 400, body: { error, message: 'none' } }));
 
-    const res = await postQuote(ethToBtc);
+      const res = await postQuote(ethToBtc);
 
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({ routes: [] });
-  });
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ routes: [] });
+    },
+  );
 
   it('returns no routes for assets swapkit does not list for chainflip', async () => {
     const calls = mockSwapkit();
@@ -277,17 +280,80 @@ describe('POST /third-party/swapkit/quote', () => {
     expect(res.status).toBe(400);
   });
 
-  it('passes swapkit client errors through as bad requests', async () => {
-    mockSwapkit(() => ({
+  it.each([
+    {
+      swapkit: { status: 400, error: 'sellAssetAmountTooSmall', message: 'amount too small' },
       status: 400,
-      body: { error: 'sellAssetAmountTooSmall', message: 'amount too small' },
+      body: {
+        error: 'amountTooSmall',
+        message: 'This amount is below the minimum for this route. Try a larger amount.',
+      },
+    },
+    {
+      swapkit: { status: 403, error: 'swapSizeExceeded', message: 'trade too large' },
+      status: 400,
+      body: {
+        error: 'swapSizeExceeded',
+        message: 'This amount is above the maximum for this route. Try a smaller amount.',
+      },
+    },
+    {
+      swapkit: { status: 400, error: 'unableToBuildTransaction', message: 'build failed' },
+      status: 400,
+      body: {
+        error: 'transactionBuildFailed',
+        message:
+          "The swap transaction couldn't be built. Check that your wallet can pay the network fees and try again.",
+      },
+    },
+    {
+      swapkit: {
+        status: 451,
+        error: 'isSanctionedAddress',
+        message: 'address 0xbad is sanctioned',
+        data: { address: '0xbad' },
+      },
+      status: 403,
+      body: { error: 'addressRejected', message: "This address can't be used for swaps." },
+    },
+  ])('answers swapkit $swapkit.error in our own words', async ({ swapkit, status, body }) => {
+    mockSwapkit(() => ({ status: swapkit.status, body: swapkit }));
+
+    const res = await postQuote(ethToBtc);
+
+    expect(res.status).toBe(status);
+    expect(res.body).toEqual(body);
+  });
+
+  it('does not pass on swapkit rejecting the api key', async () => {
+    mockSwapkit(() => ({
+      status: 401,
+      body: {
+        error: 'apiKeyInvalid',
+        message: 'Invalid API key 00000000...',
+        data: { key: '00000000...' },
+      },
     }));
 
     const res = await postQuote(ethToBtc);
 
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({ message: 'amount too small' });
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ message: 'SwapKit is unavailable' });
   });
+
+  it.each(['somethingNew', 'constructor', '__proto__'])(
+    'does not pass on the text of swapkit error %s, which it does not know',
+    async (error) => {
+      mockSwapkit(() => ({ status: 400, body: { error, message: 'raw text' } }));
+
+      const res = await postQuote(ethToBtc);
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        message: 'SwapKit could not process this swap. Please try again.',
+      });
+    },
+  );
 
   it('reports swapkit rate limiting as unavailable', async () => {
     mockSwapkit(() => ({ status: 429, body: { message: 'too many requests' } }));
@@ -307,20 +373,20 @@ describe('POST /third-party/swapkit/quote', () => {
     expect(res.body).toEqual({ message: 'SwapKit is unavailable' });
   });
 
-  it('does not pass on swapkit rejecting the api key', async () => {
-    mockSwapkit(() => ({
-      status: 401,
-      body: {
-        error: 'apiKeyInvalid',
-        message: 'Invalid API key 00000000...',
-        data: { key: '00000000...' },
-      },
-    }));
+  it('logs a swapkit error with its path, keeping the log message exact for alerts', async () => {
+    vi.stubEnv('CHAINFLIP_NETWORK', 'mainnet');
+    const { default: logger } = await import('../../logger.js');
+    const warn = vi.spyOn(logger, 'warn');
+    mockSwapkit(() => ({ status: 429, body: { message: 'too many requests' } }));
 
-    const res = await postQuote(ethToBtc);
+    await postQuote(ethToBtc);
 
-    expect(res.status).toBe(503);
-    expect(res.body).toEqual({ message: 'SwapKit is unavailable' });
+    expect(warn).toHaveBeenCalledWith('swapkit returned an error', {
+      path: '/v3/quote',
+      status: 429,
+      code: undefined,
+      swapkitMessage: 'too many requests',
+    });
   });
 
   it('is unavailable without an api key', async () => {

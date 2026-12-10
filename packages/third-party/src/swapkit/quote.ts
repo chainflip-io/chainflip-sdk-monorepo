@@ -132,6 +132,8 @@ const buildRoute = (
   };
 };
 
+const noRouteErrorCodes = ['noRoutesFound', 'blackListAsset'];
+
 export const quoteSwapkit = async ({
   srcAsset,
   destAsset,
@@ -161,7 +163,10 @@ export const quoteSwapkit = async ({
       quoteType: usesDepositChannel(srcChain) ? 'FLEX_INPUT' : undefined,
     });
   } catch (error) {
-    if (error instanceof SwapkitApiError && error.code === 'noRoutesFound') return { routes: [] };
+    // a blacklisted asset can't be swapped through swapkit, which is the same as having no route
+    if (error instanceof SwapkitApiError && noRouteErrorCodes.includes(error.code ?? '')) {
+      return { routes: [] };
+    }
     throw error;
   }
 

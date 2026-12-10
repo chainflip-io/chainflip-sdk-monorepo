@@ -171,6 +171,22 @@ describe('POST /third-party/swapkit/swap', () => {
     expect(prismaMock.thirdPartySwapRequest.create).not.toHaveBeenCalled();
   });
 
+  it('logs what a mismatched route was quoted for', async () => {
+    vi.stubEnv('CHAINFLIP_NETWORK', 'mainnet');
+    const { default: logger } = await import('../../logger.js');
+    const warn = vi.spyOn(logger, 'warn');
+    mockSwapkit({ swap: () => ({ body: { ...swapResponse, buyAsset: 'ETH.ETH' } }) });
+
+    await postSwap(walletSwap);
+
+    expect(warn).toHaveBeenCalledWith('swapkit swap does not match the request', {
+      routeId: 'route-1',
+      providers: ['NEAR'],
+      expected: { sellAsset: 'ETH.ETH', buyAsset: 'BTC.BTC', maxSellAmount: '1500000000000000000' },
+      received: { sellAsset: 'ETH.ETH', buyAsset: 'ETH.ETH', sellAmount: '1.5' },
+    });
+  });
+
   it('accepts a sell amount swapkit trimmed while the payout floor holds', async () => {
     mockSwapkit({ swap: () => ({ body: { ...swapResponse, sellAmount: '1.4999' } }) });
 
