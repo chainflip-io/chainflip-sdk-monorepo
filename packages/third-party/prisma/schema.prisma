@@ -134,6 +134,7 @@ model ThirdPartySwap {
 
   @@index([srcChain, txRef])
   @@index([status, updatedAt])
+  @@index([createdAt, id])
   @@map("ThirdPartySwaps")
   @@schema("third_party")
 }
