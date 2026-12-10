@@ -76,10 +76,21 @@ const FINISHED = {
   ],
 };
 
+// the ip blacklist also reads through $queryRaw, so only the address lookup gets the ids
+const mockAddressLookup = (ids: string[]) =>
+  prismaMock.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
+    sql.join('').includes('ThirdPartySwapRequests') ? ids.map((id) => ({ id })) : [],
+  );
+
+const addressLookups = () =>
+  prismaMock.$queryRaw.mock.calls.filter(([sql]) =>
+    (sql as TemplateStringsArray).join('').includes('ThirdPartySwapRequests'),
+  );
+
 describe('GET /third-party/swapkit/swaps', () => {
   beforeEach(() => {
     vi.resetModules();
-    prismaMock.$queryRaw.mockResolvedValue([]);
+    prismaMock.$queryRaw.mockReset().mockResolvedValue([]);
     prismaMock.thirdPartySwap.findMany.mockReset().mockResolvedValue([]);
     getSwapkitProviders
       .mockReset()
@@ -177,6 +188,8 @@ describe('GET /third-party/swapkit/swaps', () => {
   });
 
   it('applies the explorer filters', async () => {
+    mockAddressLookup(['request-1', 'request-2']);
+
     await listSwaps(
       '?from=2026-12-01T00:00:00Z&to=2026-12-10T00:00:00Z&finished=false&status=PENDING,SWAPPING' +
         '&srcAsset=Btc,ArbUsdc&destAsset=Eth&address=0xdest&minInputUsd=100&maxInputUsd=5000',
@@ -199,16 +212,7 @@ describe('GET /third-party/swapkit/swaps', () => {
         ],
       },
       { OR: [{ swapRequest: { destChain: 'Ethereum', destAsset: 'ETH' } }] },
-      {
-        swapRequest: {
-          OR: [
-            { srcAddress: { in: ['0xdest'] } },
-            { destAddress: { in: ['0xdest'] } },
-            { refundAddress: { in: ['0xdest'] } },
-            { depositAddress: { in: ['0xdest'] } },
-          ],
-        },
-      },
+      { swapRequestId: { in: ['request-1', 'request-2'] } },
       {
         OR: [
           { swapInputAmountUsd: { gte: 100 } },
@@ -239,34 +243,27 @@ describe('GET /third-party/swapkit/swaps', () => {
     expect(prismaMock.thirdPartySwap.findMany).not.toHaveBeenCalled();
   });
 
-  it('matches an evm address however it was capitalised', async () => {
-    await listSwaps('?address=0x5AAEB6053F3E94C9B9A09F33669435E7EF1BEAED');
+  it('looks an address up on lower() so any capitalisation matches', async () => {
+    mockAddressLookup(['request-1']);
 
-    const spellings = [
-      '0x5AAEB6053F3E94C9B9A09F33669435E7EF1BEAED',
-      '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed',
-      '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed',
-    ];
-    expect(lastWhere()).toContainEqual({
-      swapRequest: {
-        OR: [
-          { srcAddress: { in: spellings } },
-          { destAddress: { in: spellings } },
-          { refundAddress: { in: spellings } },
-          { depositAddress: { in: spellings } },
-        ],
-      },
-    });
+    await listSwaps('?address=0x5AAEB6053F3E94C9b9A09f33669435E7Ef1BeAed');
+
+    const [[sql, ...values]] = addressLookups();
+    const query = (sql as TemplateStringsArray).join('?');
+    for (const column of ['srcAddress', 'destAddress', 'refundAddress', 'depositAddress']) {
+      expect(query).toContain(`lower("${column}") = lower(?)`);
+    }
+    expect(values).toEqual(Array(4).fill('0x5AAEB6053F3E94C9b9A09f33669435E7Ef1BeAed'));
+    expect(lastWhere()).toContainEqual({ swapRequestId: { in: ['request-1'] } });
   });
 
-  it('matches other addresses only as given', async () => {
-    await listSwaps('?address=bc1qRefund');
+  it('returns no swaps without querying them when no request has the address', async () => {
+    mockAddressLookup([]);
 
-    expect(lastWhere()).toContainEqual(
-      expect.objectContaining({
-        swapRequest: { OR: expect.arrayContaining([{ srcAddress: { in: ['bc1qRefund'] } }]) },
-      }),
-    );
+    const res = await listSwaps('?address=bc1qunknown');
+
+    expect(res.body).toEqual({ swaps: [], nextCursor: null });
+    expect(prismaMock.thirdPartySwap.findMany).not.toHaveBeenCalled();
   });
 
   it('queries a repeated filter value once', async () => {

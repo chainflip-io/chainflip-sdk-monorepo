@@ -9,7 +9,6 @@ import prisma, {
   type ThirdPartySwap,
   type ThirdPartySwapRequest,
 } from '../prisma.js';
-import { getAddressSpellings } from '../utils/addresses.js';
 import ServiceError from '../utils/ServiceError.js';
 
 // a swap is finished on the write that stops the tracker polling it (see `isComplete` in
@@ -115,18 +114,22 @@ const inputUsdFilter = (filter: { gte: number } | { lte: number }) => ({
   ],
 });
 
-const addressFilter = (spellings: string[]) => ({
-  swapRequest: {
-    OR: [
-      { srcAddress: { in: spellings } },
-      { destAddress: { in: spellings } },
-      { refundAddress: { in: spellings } },
-      { depositAddress: { in: spellings } },
-    ],
-  },
-});
+// addresses are stored as sent, and the tracker hands the deposit address back to swapkit, so they
+// can't be normalised in place. matching on lower() against the `*_lower_idx` expression indexes
+// finds an evm or bech32 address however it was capitalised. base58 addresses are case-sensitive,
+// but two that differ only in case are not a realistic collision
+const findRequestIdsByAddress = async (address: string) => {
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "third_party"."ThirdPartySwapRequests"
+    WHERE lower("srcAddress") = lower(${address})
+      OR lower("destAddress") = lower(${address})
+      OR lower("refundAddress") = lower(${address})
+      OR lower("depositAddress") = lower(${address})
+  `;
+  return rows.map((row) => row.id);
+};
 
-const buildWhere = (q: Query): Prisma.ThirdPartySwapWhereInput => {
+const buildWhere = (q: Query, requestIds: string[] | null): Prisma.ThirdPartySwapWhereInput => {
   const filters: (Prisma.ThirdPartySwapWhereInput | undefined | false)[] = [
     { swapRequest: { provider: 'SWAPKIT' } },
     q.cursor && {
@@ -142,7 +145,7 @@ const buildWhere = (q: Query): Prisma.ThirdPartySwapWhereInput => {
     q.status && { status: { in: q.status } },
     assetFilter(q.srcAsset, (srcChain, srcAsset) => ({ srcChain, srcAsset })),
     assetFilter(q.destAsset, (destChain, destAsset) => ({ destChain, destAsset })),
-    q.address !== undefined && addressFilter(getAddressSpellings(q.address)),
+    requestIds !== null && { swapRequestId: { in: requestIds } },
     q.minInputUsd !== undefined && inputUsdFilter({ gte: q.minInputUsd }),
     q.maxInputUsd !== undefined && inputUsdFilter({ lte: q.maxInputUsd }),
   ];
@@ -208,9 +211,12 @@ export const listSwapkitSwaps = async (query: unknown) => {
   if (!parsed.success) throw ServiceError.badRequest(z.prettifyError(parsed.error));
   const q = parsed.data;
 
+  const requestIds = q.address === undefined ? null : await findRequestIdsByAddress(q.address);
+  if (requestIds?.length === 0) return { swaps: [], nextCursor: null };
+
   // one extra row says whether there is another page
   const rows = await prisma.thirdPartySwap.findMany({
-    where: buildWhere(q),
+    where: buildWhere(q, requestIds),
     include: { swapRequest: true },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: q.limit + 1,
