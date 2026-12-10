@@ -155,7 +155,7 @@ const callSwapkit = async (request: SwapRequest) => {
       logger.info('swapkit rejected the swap below its price floor', {
         providers: request.providers,
         code: error.code,
-        message: error.message,
+        swapkitMessage: error.message,
       });
       throw priceMovedError();
     }

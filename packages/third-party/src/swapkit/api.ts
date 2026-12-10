@@ -9,6 +9,7 @@ export class SwapkitApiError extends Error {
     readonly status: number,
     readonly code: string | undefined,
     message: string,
+    readonly path: string,
   ) {
     super(message);
     this.name = 'SwapkitApiError';
@@ -45,6 +46,7 @@ export const swapkitFetch = async <T>(path: string, body?: unknown): Promise<T> 
       response.status,
       json.errorCode ?? json.error,
       json.message ?? json.error ?? `SwapKit request to ${path} failed`,
+      path,
     );
   }
 
@@ -121,14 +123,20 @@ export const toServiceError = (error: unknown): unknown => {
   if (userError) return new ServiceError(userError.message, userError.status, userError.error);
 
   if (error.status === 401 || ourErrorCodes.includes(error.code ?? '')) {
-    logger.error('swapkit rejected our request', { status: error.status, code: error.code });
+    logger.error('swapkit rejected our request', {
+      path: error.path,
+      status: error.status,
+      code: error.code,
+    });
     return ServiceError.unavailable('SwapKit is unavailable');
   }
 
+  // winston appends a `message` field to the log message, which the alerts match exactly
   logger.warn('swapkit returned an error', {
+    path: error.path,
     status: error.status,
     code: error.code,
-    message: error.message,
+    swapkitMessage: error.message,
   });
   if (error.status >= 400 && error.status < 500 && error.status !== 429) {
     return ServiceError.badRequest('SwapKit could not process this swap. Please try again.');

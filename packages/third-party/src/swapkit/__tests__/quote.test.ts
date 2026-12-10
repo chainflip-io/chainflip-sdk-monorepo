@@ -373,6 +373,22 @@ describe('POST /third-party/swapkit/quote', () => {
     expect(res.body).toEqual({ message: 'SwapKit is unavailable' });
   });
 
+  it('logs a swapkit error with its path, keeping the log message exact for alerts', async () => {
+    vi.stubEnv('CHAINFLIP_NETWORK', 'mainnet');
+    const { default: logger } = await import('../../logger.js');
+    const warn = vi.spyOn(logger, 'warn');
+    mockSwapkit(() => ({ status: 429, body: { message: 'too many requests' } }));
+
+    await postQuote(ethToBtc);
+
+    expect(warn).toHaveBeenCalledWith('swapkit returned an error', {
+      path: '/v3/quote',
+      status: 429,
+      code: undefined,
+      swapkitMessage: 'too many requests',
+    });
+  });
+
   it('is unavailable without an api key', async () => {
     vi.stubEnv('THIRD_PARTY_SWAPKIT_API_KEY', '');
     const calls = mockSwapkit();
