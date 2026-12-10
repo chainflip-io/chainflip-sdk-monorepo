@@ -103,6 +103,14 @@ describe('third-party server', () => {
       expect(res.status).toBe(400);
     });
 
+    it('ignores x-forwarded-for, which clients could spoof', async () => {
+      const res = await request(await loadApp())
+        .post('/third-party/swapkit/swap')
+        .set('x-forwarded-for', CLIENT_IP);
+
+      expect(res.status).toBe(400);
+    });
+
     it('rejects malformed JSON', async () => {
       const res = await request(await loadApp())
         .post('/third-party/swapkit/swap')
@@ -151,6 +159,23 @@ describe('third-party server', () => {
 
       expect(res.status).toBe(404);
       expect(res.body).toEqual({ message: 'swap request not found' });
+    });
+
+    it('uses the client IP forwarded by traefik, as there is no cloudflare', async () => {
+      const res = await request(await loadApp('backspin'))
+        .get('/third-party/swapkit/status/123')
+        .set('x-forwarded-for', `${CLIENT_IP}, 10.0.0.1`);
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ message: 'swap request not found' });
+    });
+
+    it('blocks blacklisted forwarded IPs', async () => {
+      const res = await request(await loadApp('backspin'))
+        .post('/third-party/swapkit/swap')
+        .set('x-forwarded-for', '1.2.3.4');
+
+      expect(res.status).toBe(429);
     });
   });
 
