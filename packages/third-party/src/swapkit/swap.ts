@@ -198,6 +198,16 @@ const assertSwapMatchesRequest = async (swap: SwapkitSwapResponse, request: Swap
     !isSameAsset(swap.buyAsset, request.destAsset) ||
     BigInt(toBaseUnits(swap.sellAmount, request.srcAsset)) > request.amount
   ) {
+    logger.warn('swapkit swap does not match the request', {
+      routeId: swap.routeId,
+      providers: swap.providers,
+      expected: {
+        sellAsset: identifiers.get(request.srcAsset),
+        buyAsset: identifiers.get(request.destAsset),
+        maxSellAmount: request.amount.toString(),
+      },
+      received: { sellAsset: swap.sellAsset, buyAsset: swap.buyAsset, sellAmount: swap.sellAmount },
+    });
     throw ServiceError.badRequest('routeId does not match the requested assets and amount');
   }
 };
