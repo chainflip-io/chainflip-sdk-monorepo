@@ -5,12 +5,19 @@ import ServiceError from '../utils/ServiceError.js';
 const SWAPKIT_API_URL = 'https://api.swapkit.dev';
 const REQUEST_TIMEOUT_MS = 10_000;
 
+const RAW_BODY_LOG_LENGTH = 300;
+
+// what we know about an error response without swapkit's error fields, e.g. a firewall's html
+// page. only ever logged, never sent to clients
+type RawErrorResponse = { body: string; server?: string; cfRay?: string };
+
 export class SwapkitApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string | undefined,
     message: string,
     readonly path: string,
+    readonly raw?: RawErrorResponse,
   ) {
     super(message);
     this.name = 'SwapkitApiError';
@@ -37,17 +44,32 @@ export const swapkitFetch = async <T>(path: string, body?: unknown): Promise<T> 
   }
 
   if (!response.ok) {
-    const json = (await response.json().catch(() => ({}))) as {
+    const text = await response.text().catch(() => '');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = undefined;
+    }
+    const json = (typeof parsed === 'object' && parsed !== null ? parsed : {}) as {
       errorCode?: string;
       error?: string;
       message?: string;
     };
     // the live api sends `error`, the v3 docs name it `errorCode`
+    const message = json.message ?? json.error;
     throw new SwapkitApiError(
       response.status,
       json.errorCode ?? json.error,
-      json.message ?? json.error ?? `SwapKit request to ${path} failed`,
+      message ?? `SwapKit request to ${path} failed`,
       path,
+      message === undefined
+        ? {
+            body: text.replace(/\s+/g, ' ').trim().slice(0, RAW_BODY_LOG_LENGTH),
+            server: response.headers.get('server') ?? undefined,
+            cfRay: response.headers.get('cf-ray') ?? undefined,
+          }
+        : undefined,
     );
   }
 
@@ -138,6 +160,7 @@ export const toServiceError = (error: unknown): unknown => {
     status: error.status,
     code: error.code,
     swapkitMessage: error.message,
+    ...(error.raw && { raw: error.raw }),
   });
   if (error.status >= 400 && error.status < 500 && error.status !== 429) {
     return ServiceError.badRequest('SwapKit could not process this swap. Please try again.');
