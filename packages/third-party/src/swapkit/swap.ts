@@ -4,7 +4,6 @@ import {
   chainflipEvmChains,
 } from '@chainflip/utils/chainflip';
 import { z } from 'zod';
-import env from '../env.js';
 import logger from '../logger.js';
 import prisma, { type Chain, Prisma } from '../prisma.js';
 import { SwapkitApiError, swapkitFetch, toServiceError } from './api.js';
@@ -365,7 +364,6 @@ export const requestSwapkitSwap = async (body: unknown) => {
     expectedSwapOutputAmount: toBaseUnits(swap.expectedBuyAmount, request.destAsset),
     expectedMinSwapOutputAmount: toBaseUnits(swap.expectedBuyAmountMaxSlippage, request.destAsset),
     slippageTolerancePercent: request.slippageTolerancePercent ?? null,
-    affiliateFeeBps: env.THIRD_PARTY_SWAPKIT_AFFILIATE_FEE_BPS,
     depositChannelId: channel.depositChannelId,
     depositAddress: channel.depositAddress,
     estimatedDurationSeconds:

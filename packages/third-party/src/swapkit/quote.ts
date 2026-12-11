@@ -8,7 +8,6 @@ import {
   getInternalAsset,
 } from '@chainflip/utils/chainflip';
 import { z } from 'zod';
-import env from '../env.js';
 import { SwapkitApiError, swapkitFetch } from './api.js';
 import { getSwapkitAssets, getSwapkitProviders, type SwapkitProvider } from './assets.js';
 import { toPriceMap, toUsdValue, type UsdPrices } from './prices.js';
@@ -156,7 +155,6 @@ export const quoteSwapkit = async ({
       buyAsset,
       sellAmount: toWholeUnits(amount, assetConstants[srcAsset].decimals),
       slippage: slippageTolerancePercent,
-      affiliateFee: env.THIRD_PARTY_SWAPKIT_AFFILIATE_FEE_BPS,
       // there is no bitcoin wallet to sign a psbt, so bitcoin can only be sent to an address
       txHints: srcChain === 'Bitcoin' ? ['simpleTransfer'] : undefined,
       // a deposit address can receive any amount, so the route must settle on what arrives
