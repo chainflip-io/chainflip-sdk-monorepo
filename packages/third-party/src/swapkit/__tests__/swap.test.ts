@@ -491,7 +491,7 @@ describe('POST /third-party/swapkit/swap', () => {
   });
 
   describe('to a deposit channel', () => {
-    it('requests the channel without a built transaction, sent from the refund address', async () => {
+    it('requests the channel without a built transaction or balance check, sent from the refund address', async () => {
       const calls = mockSwapkit({ swap: () => ({ body: depositSwapResponse }) });
 
       await postSwap(depositSwap);
@@ -503,6 +503,7 @@ describe('POST /third-party/swapkit/swap', () => {
           destinationAddress: '0xdest',
           refundAddress: 'bc1qrefund',
           disableBuildTx: true,
+          disableBalanceCheck: true,
         },
       ]);
     });
