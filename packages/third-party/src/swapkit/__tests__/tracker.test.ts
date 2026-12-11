@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/third-party';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.hoisted(() => {
@@ -34,6 +35,7 @@ const walletRequest = {
   srcAsset: 'ETH',
   destChain: 'Bitcoin',
   destAsset: 'BTC',
+  expectedSwapInputAmount: new Prisma.Decimal('1500000000000000000'),
   depositChannelId: null,
   depositAddress: null,
   srcTxHash: SRC_TX_HASH,
@@ -49,6 +51,7 @@ const depositRequest = {
   srcAsset: 'BTC',
   destChain: 'Ethereum',
   destAsset: 'ETH',
+  expectedSwapInputAmount: new Prisma.Decimal('10000000'),
   depositChannelId: 'near-channel-1',
   depositAddress: 'bc1qdeposit',
   srcTxHash: null,
@@ -224,6 +227,28 @@ describe(`trackSwapkitSwaps`, () => {
         refundAmountUsd: null,
       });
       expect(upsertedSwap().update.fees.create[0].amountUsd).toBe(2);
+    });
+
+    it('leaves unvalued a fee worth more than the swap', async () => {
+      // a usdc-sized amount reported in eth, as swapkit has done for flashnet
+      const mislabelled = { type: 'service', amount: '16.7', asset: 'ETH.ETH' };
+      mockTrack({
+        body: {
+          status: 'completed',
+          hash: DEPOSIT_HASH,
+          fromAmount: '0.1',
+          toAmount: '2.9',
+          meta: { fees: [ethFee, mislabelled] },
+        },
+      });
+
+      await runTracker({ ...depositRequest, swap: recordedSwap });
+
+      expect(upsertedSwap().update.swapInputAmountUsd).toBe(5000);
+      expect(upsertedSwap().update.fees.create).toMatchObject([
+        { amountWholeUnits: '0.001', amountUsd: 2 },
+        { amountWholeUnits: '16.7', amountUsd: null },
+      ]);
     });
 
     it('records a completed swap without usd values when swapkit assets cannot be loaded', async () => {
@@ -588,6 +613,107 @@ describe(`trackSwapkitSwaps`, () => {
     await runTracker(depositRequest);
 
     expect(upsertedSwap().update).toMatchObject({ status: 'REFUNDED', refundAmount: null });
+  });
+
+  it('reads no slippage when the deposit differs from the quote', async () => {
+    mockTrack({
+      body: {
+        status: 'completed',
+        hash: DEPOSIT_HASH,
+        fromAmount: '0.03',
+        toAmount: '0.6',
+        realizedSlippageBps: 6400,
+      },
+    });
+
+    await runTracker(depositRequest);
+
+    expect(upsertedSwap().update).toMatchObject({
+      status: 'COMPLETED',
+      swapInputAmount: '3000000',
+      effectiveSlippagePercent: null,
+    });
+  });
+
+  it('reads the slippage of a deposit matching the quote', async () => {
+    mockTrack({
+      body: {
+        status: 'completed',
+        hash: DEPOSIT_HASH,
+        fromAmount: '0.1',
+        toAmount: '2',
+        realizedSlippageBps: 25,
+      },
+    });
+
+    await runTracker(depositRequest);
+
+    expect(upsertedSwap().update.effectiveSlippagePercent).toBe(0.25);
+  });
+
+  describe('input amount', () => {
+    const completedWithInput = (fromAmount: string | undefined, depositLeg: object) => ({
+      status: 'completed',
+      hash: SRC_TX_HASH,
+      fromAsset: 'ETH.ETH',
+      fromAmount,
+      toAmount: '0.05',
+      legs: [{ status: 'completed', hash: SRC_TX_HASH, ...depositLeg }],
+    });
+
+    it('reads the input from the deposit leg when swapkit reports it as 0', async () => {
+      mockTrack({
+        body: completedWithInput('0', { fromAsset: 'ETH.ETH', fromAmount: '0', toAmount: '1.5' }),
+      });
+
+      await runTracker(walletRequest);
+
+      expect(upsertedSwap().update.swapInputAmount).toBe('1500000000000000000');
+    });
+
+    it.each([
+      ['pays another asset in', { fromAsset: 'BTC.BTC', fromAmount: '0.1', toAmount: '0.1' }],
+      ['reports 0 too', { fromAsset: 'ETH.ETH', fromAmount: '0', toAmount: '0' }],
+    ])('leaves the input unset when the deposit leg %s', async (_, depositLeg) => {
+      mockTrack({ body: completedWithInput('0', depositLeg) });
+
+      await runTracker(walletRequest);
+
+      expect(upsertedSwap().update.swapInputAmount).toBeNull();
+    });
+  });
+
+  describe('affiliate fee', () => {
+    const completedWithFees = (fees: object[]) => ({
+      status: 'completed',
+      hash: DEPOSIT_HASH,
+      fromAmount: '0.1',
+      meta: { fees },
+    });
+
+    it('sums the bps of the affiliate fees', async () => {
+      mockTrack({
+        body: completedWithFees([
+          { type: 'affiliate', amount: '0.0002', amountBps: 20, asset: 'BTC.BTC' },
+          { type: 'affiliate', amount: '0.0001', amountBps: 10, asset: 'BTC.BTC' },
+          { type: 'inbound', amount: '0.0001', asset: 'BTC.BTC' },
+        ]),
+      });
+
+      await runTracker(depositRequest);
+
+      expect(upsertedSwap().update.effectiveAffiliateFeeBps).toBe(30);
+    });
+
+    it('leaves the affiliate bps unset when a provider charges one without reporting its bps', async () => {
+      mockTrack({
+        body: completedWithFees([{ type: 'affiliate', amount: '0.0003', asset: 'BTC.BTC' }]),
+      });
+
+      await runTracker(depositRequest);
+
+      expect(upsertedSwap().update.effectiveAffiliateFeeBps).toBeNull();
+    });
   });
 
   it('records a partial refund without reading its slippage', async () => {
