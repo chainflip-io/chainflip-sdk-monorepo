@@ -25,6 +25,7 @@ import prisma, {
 import { toBaseUnits } from '../utils/amounts.js';
 
 const POLL_INTERVAL_MS = 5_000;
+const PURGE_INTERVAL_MS = 30 * 60_000;
 const ONE_HOUR_MS = 60 * 60_000;
 const MAX_POLL_INTERVAL_MS = ONE_HOUR_MS;
 const DEPOSIT_GRACE_MS = ONE_HOUR_MS;
@@ -34,42 +35,44 @@ type TrackedRequest = ThirdPartySwapRequest & { swap: ThirdPartySwap | null };
 
 const IN_PROGRESS_STATUSES: ThirdPartySwapStatus[] = ['PENDING', 'SWAPPING', 'UNKNOWN'];
 
-const findRequestsToTrack = () => {
-  const now = Date.now();
+export const trackedRequestsWhere = (now: number) => {
   const trackingCutoff = new Date(now - MAX_TRACKING_MS);
   const graceCutoff = new Date(now - DEPOSIT_GRACE_MS);
 
-  return prisma.thirdPartySwapRequest.findMany({
-    where: {
-      provider: 'SWAPKIT',
-      // repeats the time bound of every branch below so the createdAt and expiresAt indexes can
-      // narrow the scan, which the branches' swap conditions prevent on their own
-      AND: { OR: [{ createdAt: { gt: trackingCutoff } }, { expiresAt: { gt: graceCutoff } }] },
-      OR: [
-        { swap: { is: null }, srcTxHash: { not: null }, createdAt: { gt: trackingCutoff } },
-        {
-          swap: { is: null },
-          srcTxHash: null,
-          OR: [{ depositChannelId: { not: null } }, { depositAddress: { not: null } }],
-          expiresAt: { gt: graceCutoff },
+  return {
+    provider: 'SWAPKIT',
+    // repeats the time bound of every branch below so the createdAt and expiresAt indexes can
+    // narrow the scan, which the branches' swap conditions prevent on their own
+    AND: { OR: [{ createdAt: { gt: trackingCutoff } }, { expiresAt: { gt: graceCutoff } }] },
+    OR: [
+      { swap: { is: null }, srcTxHash: { not: null }, createdAt: { gt: trackingCutoff } },
+      {
+        swap: { is: null },
+        srcTxHash: null,
+        OR: [{ depositChannelId: { not: null } }, { depositAddress: { not: null } }],
+        expiresAt: { gt: graceCutoff },
+      },
+      {
+        swap: { is: { status: { in: IN_PROGRESS_STATUSES } } },
+        createdAt: { gt: trackingCutoff },
+      },
+      // the overall status settles before the refund leg is updated
+      {
+        swap: {
+          is: { status: { in: ['REFUNDED', 'PARTIALLY_REFUNDED'] }, refundAmount: null },
         },
-        {
-          swap: { is: { status: { in: IN_PROGRESS_STATUSES } } },
-          createdAt: { gt: trackingCutoff },
-        },
-        // the overall status settles before the refund leg is updated
-        {
-          swap: {
-            is: { status: { in: ['REFUNDED', 'PARTIALLY_REFUNDED'] }, refundAmount: null },
-          },
-          createdAt: { gt: trackingCutoff },
-        },
-      ],
-    },
+        createdAt: { gt: trackingCutoff },
+      },
+    ],
+  } satisfies Prisma.ThirdPartySwapRequestWhereInput;
+};
+
+const findRequestsToTrack = () =>
+  prisma.thirdPartySwapRequest.findMany({
+    where: trackedRequestsWhere(Date.now()),
     include: { swap: true },
     orderBy: { createdAt: 'asc' },
   });
-};
 
 // the channel id comes from swapkit, while the hash is whatever the client submitted
 const getTrackBody = (request: ThirdPartySwapRequest) => {
@@ -336,13 +339,38 @@ export const trackSwapkitSwaps = async (now = Date.now()) => {
   }
 };
 
+export const purgeSwapRequests = async (now = Date.now()) => {
+  const { count: deleted } = await prisma.thirdPartySwapRequest.deleteMany({
+    where: {
+      provider: 'SWAPKIT',
+      swap: { is: null },
+      OR: [
+        { srcTxHash: null, expiresAt: { lt: new Date(now - DEPOSIT_GRACE_MS) } },
+        { srcTxHash: { not: null }, createdAt: { lt: new Date(now - MAX_TRACKING_MS) } },
+      ],
+    },
+  });
+
+  const currentlyTracking = await prisma.thirdPartySwapRequest.count({
+    where: trackedRequestsWhere(now),
+  });
+
+  logger.info('purged swap requests that never became swaps', { deleted, currentlyTracking });
+  return { deleted, currentlyTracking };
+};
+
 export const startSwapkitTracker = () => {
   const controller = new AbortController();
+  let lastPurgeAt = 0;
 
   const run = (async () => {
     while (!controller.signal.aborted) {
       try {
         await trackSwapkitSwaps();
+        if (Date.now() - lastPurgeAt >= PURGE_INTERVAL_MS) {
+          lastPurgeAt = Date.now();
+          await purgeSwapRequests();
+        }
       } catch (error) {
         logger.error('swapkit tracker failed', { error: inspectError(error) });
       }
