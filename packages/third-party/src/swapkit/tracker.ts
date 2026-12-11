@@ -25,10 +25,11 @@ import prisma, {
 import { toBaseUnits } from '../utils/amounts.js';
 
 const POLL_INTERVAL_MS = 5_000;
+const PURGE_INTERVAL_MS = 30 * 60_000;
 const ONE_HOUR_MS = 60 * 60_000;
 const MAX_POLL_INTERVAL_MS = ONE_HOUR_MS;
-export const DEPOSIT_GRACE_MS = ONE_HOUR_MS;
-export const MAX_TRACKING_MS = 7 * 24 * ONE_HOUR_MS;
+const DEPOSIT_GRACE_MS = ONE_HOUR_MS;
+const MAX_TRACKING_MS = 7 * 24 * ONE_HOUR_MS;
 
 type TrackedRequest = ThirdPartySwapRequest & { swap: ThirdPartySwap | null };
 
@@ -338,13 +339,38 @@ export const trackSwapkitSwaps = async (now = Date.now()) => {
   }
 };
 
+export const purgeSwapRequests = async (now = Date.now()) => {
+  const { count: deleted } = await prisma.thirdPartySwapRequest.deleteMany({
+    where: {
+      provider: 'SWAPKIT',
+      swap: { is: null },
+      OR: [
+        { srcTxHash: null, expiresAt: { lt: new Date(now - DEPOSIT_GRACE_MS) } },
+        { srcTxHash: { not: null }, createdAt: { lt: new Date(now - MAX_TRACKING_MS) } },
+      ],
+    },
+  });
+
+  const currentlyTracking = await prisma.thirdPartySwapRequest.count({
+    where: trackedRequestsWhere(now),
+  });
+
+  logger.info('purged swap requests that never became swaps', { deleted, currentlyTracking });
+  return { deleted, currentlyTracking };
+};
+
 export const startSwapkitTracker = () => {
   const controller = new AbortController();
+  let lastPurgeAt = 0;
 
   const run = (async () => {
     while (!controller.signal.aborted) {
       try {
         await trackSwapkitSwaps();
+        if (Date.now() - lastPurgeAt >= PURGE_INTERVAL_MS) {
+          lastPurgeAt = Date.now();
+          await purgeSwapRequests();
+        }
       } catch (error) {
         logger.error('swapkit tracker failed', { error: inspectError(error) });
       }
