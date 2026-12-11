@@ -29,7 +29,7 @@ describe(cleanUpSwapRequests, () => {
   it('deletes requests without a swap once the tracker has stopped polling them', async () => {
     const result = await cleanUpSwapRequests(NOW.getTime());
 
-    expect(result).toEqual({ deleted: 3, tracked: 5 });
+    expect(result).toEqual({ deleted: 3, currentlyTracking: 5 });
     expect(prismaMock.thirdPartySwapRequest.deleteMany).toHaveBeenCalledWith({
       where: {
         provider: 'SWAPKIT',
