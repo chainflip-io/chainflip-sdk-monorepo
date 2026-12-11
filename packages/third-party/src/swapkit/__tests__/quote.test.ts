@@ -141,7 +141,7 @@ describe('POST /third-party/swapkit/quote', () => {
     expect(providerLookups()).toBe(2);
   });
 
-  it('quotes with swapkit identifiers, whole-unit amounts and our affiliate fee', async () => {
+  it('quotes with swapkit identifiers, and whole-unit amounts', async () => {
     const calls = mockSwapkit();
 
     const res = await postQuote({ ...ethToBtc, slippageTolerancePercent: 2 });
@@ -152,7 +152,6 @@ describe('POST /third-party/swapkit/quote', () => {
       buyAsset: 'BTC.BTC',
       sellAmount: '1.5',
       slippage: 2,
-      affiliateFee: 30,
     });
   });
 

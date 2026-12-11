@@ -81,7 +81,6 @@ model ThirdPartySwapRequest {
   expectedSwapInputAmountUsd  Decimal?
   expectedSwapOutputAmountUsd Decimal?
   slippageTolerancePercent    Decimal?
-  affiliateFeeBps             Int
   depositChannelId            String?
   depositAddress              String?
   estimatedDurationSeconds    Int?

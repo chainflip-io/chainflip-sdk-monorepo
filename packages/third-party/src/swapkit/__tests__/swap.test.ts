@@ -301,7 +301,6 @@ describe('POST /third-party/swapkit/swap', () => {
           expectedSwapOutputAmount: '5000000',
           expectedMinSwapOutputAmount: '4950000',
           slippageTolerancePercent: 1,
-          affiliateFeeBps: 30,
           depositChannelId: null,
           depositAddress: null,
           estimatedDurationSeconds: null,
