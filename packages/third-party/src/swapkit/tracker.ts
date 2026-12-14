@@ -30,6 +30,7 @@ const ONE_HOUR_MS = 60 * 60_000;
 const MAX_POLL_INTERVAL_MS = ONE_HOUR_MS;
 const DEPOSIT_GRACE_MS = ONE_HOUR_MS;
 const MAX_TRACKING_MS = 7 * 24 * ONE_HOUR_MS;
+const LATE_TX_SUBMISSION_MS = 24 * ONE_HOUR_MS;
 
 type TrackedRequest = ThirdPartySwapRequest & { swap: ThirdPartySwap | null };
 
@@ -345,7 +346,17 @@ export const purgeSwapRequests = async (now = Date.now()) => {
       provider: 'SWAPKIT',
       swap: { is: null },
       OR: [
-        { srcTxHash: null, expiresAt: { lt: new Date(now - DEPOSIT_GRACE_MS) } },
+        {
+          originType: 'DEPOSIT_CHANNEL',
+          srcTxHash: null,
+          expiresAt: { lt: new Date(now - DEPOSIT_GRACE_MS) },
+        },
+        {
+          originType: 'WALLET',
+          srcTxHash: null, // a wallet can broadcast before expiry and post the hash much later - keep them around for a day before deleting
+          expiresAt: { lt: new Date(now - DEPOSIT_GRACE_MS) },
+          createdAt: { lt: new Date(now - LATE_TX_SUBMISSION_MS) },
+        },
         { srcTxHash: { not: null }, createdAt: { lt: new Date(now - MAX_TRACKING_MS) } },
       ],
     },

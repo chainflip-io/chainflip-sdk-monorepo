@@ -19,6 +19,7 @@ const { purgeSwapRequests, startSwapkitTracker, trackedRequestsWhere } = await i
 
 const NOW = new Date('2026-12-11T12:00:00Z');
 const HOUR_AGO = new Date('2026-12-11T11:00:00Z');
+const DAY_AGO = new Date('2026-12-10T12:00:00Z');
 const WEEK_AGO = new Date('2026-12-04T12:00:00Z');
 
 describe(purgeSwapRequests, () => {
@@ -27,7 +28,7 @@ describe(purgeSwapRequests, () => {
     prismaMock.thirdPartySwapRequest.count.mockReset().mockResolvedValue(5);
   });
 
-  it('deletes requests without a swap once the tracker has stopped polling them', async () => {
+  it('keeps hashless wallet requests a day so a late transaction hash can still be submitted', async () => {
     const result = await purgeSwapRequests(NOW.getTime());
 
     expect(result).toEqual({ deleted: 3, currentlyTracking: 5 });
@@ -36,7 +37,13 @@ describe(purgeSwapRequests, () => {
         provider: 'SWAPKIT',
         swap: { is: null },
         OR: [
-          { srcTxHash: null, expiresAt: { lt: HOUR_AGO } },
+          { originType: 'DEPOSIT_CHANNEL', srcTxHash: null, expiresAt: { lt: HOUR_AGO } },
+          {
+            originType: 'WALLET',
+            srcTxHash: null,
+            expiresAt: { lt: HOUR_AGO },
+            createdAt: { lt: DAY_AGO },
+          },
           { srcTxHash: { not: null }, createdAt: { lt: WEEK_AGO } },
         ],
       },
