@@ -10,6 +10,11 @@ const block = {
   specId: 'test@20400',
 };
 
+const claim = {
+  asset: { __kind: 'Eth' },
+  amount: '1000000000000000000',
+} satisfies Pick<InFlightPayoutRecordedArgs, 'asset' | 'amount'>;
+
 const swapReference = {
   broadcastId: 41,
   transferIndex: 0,
@@ -99,7 +104,7 @@ describe(inFlightPayoutRecorded, () => {
     await createEgress(72n, '1000-16');
     const errorSpy = vi.spyOn(logger, 'error');
 
-    await run({ payoutId: 12, source: swapSource, reference: swapReference });
+    await run({ ...claim, payoutId: 12, source: swapSource, reference: swapReference });
 
     expect(await prisma.egress.findMany({ orderBy: { nativeId: 'asc' } })).toMatchObject([
       {
@@ -117,7 +122,7 @@ describe(inFlightPayoutRecorded, () => {
     await createEgress(71n, '1000-13');
     const errorSpy = vi.spyOn(logger, 'error');
 
-    await run({ payoutId: 12, source: swapSource, reference: swapReference });
+    await run({ ...claim, payoutId: 12, source: swapSource, reference: swapReference });
 
     expect(await prisma.egress.count({ where: { inFlightPayoutId: { not: null } } })).toBe(0);
     expectLinkError(errorSpy, 'Swap');
@@ -131,7 +136,12 @@ describe(inFlightPayoutRecorded, () => {
     const other = await createFailedSwap({ nativeId: 53, requestedBlockIndex: '2010-1' });
     const errorSpy = vi.spyOn(logger, 'error');
 
-    await run({ payoutId: 3, source: rejectedDepositSource, reference: rejectedDepositReference });
+    await run({
+      ...claim,
+      payoutId: 3,
+      source: rejectedDepositSource,
+      reference: rejectedDepositReference,
+    });
 
     expect(
       await prisma.failedSwap.findUniqueOrThrow({ where: { id: failedSwap.id } }),
@@ -150,7 +160,12 @@ describe(inFlightPayoutRecorded, () => {
     await createFailedSwap({ nativeId: 51, requestedBlockIndex: '1500-12' });
     const errorSpy = vi.spyOn(logger, 'error');
 
-    await run({ payoutId: 3, source: rejectedDepositSource, reference: rejectedDepositReference });
+    await run({
+      ...claim,
+      payoutId: 3,
+      source: rejectedDepositSource,
+      reference: rejectedDepositReference,
+    });
 
     expect(await prisma.failedSwap.count({ where: { inFlightPayoutId: { not: null } } })).toBe(0);
     expectLinkError(errorSpy, 'RejectedDeposit');
@@ -170,7 +185,7 @@ describe(inFlightPayoutRecorded, () => {
       await createEgress(71n);
       const errorSpy = vi.spyOn(logger, 'error');
 
-      await run({ payoutId: 5, source, reference: swapReference });
+      await run({ ...claim, payoutId: 5, source, reference: swapReference });
 
       expect(errorSpy).not.toHaveBeenCalled();
       expect(await prisma.egress.count({ where: { inFlightPayoutId: { not: null } } })).toBe(0);
@@ -179,7 +194,7 @@ describe(inFlightPayoutRecorded, () => {
 
   it('does not throw when the egress is unknown', async () => {
     await expect(
-      run({ payoutId: 1, source: swapSource, reference: swapReference }),
+      run({ ...claim, payoutId: 1, source: swapSource, reference: swapReference }),
     ).resolves.toBeUndefined();
   });
 });

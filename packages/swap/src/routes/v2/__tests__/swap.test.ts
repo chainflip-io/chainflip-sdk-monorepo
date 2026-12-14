@@ -1786,6 +1786,8 @@ describe('server', () => {
             name: 'AssetBalances.InFlightPayoutRecorded',
             args: check<InFlightPayoutRecordedArgs>({
               payoutId: 4,
+              asset: { __kind: 'Eth' },
+              amount: '1000000000000000000',
               source: {
                 __kind: 'Swap',
                 swapRequestId: '368',

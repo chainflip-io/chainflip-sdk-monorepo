@@ -1,6 +1,7 @@
 import {
   accountId,
   cfChainsAddressForeignChainAddress,
+  cfPrimitivesChainsAssetsAnyAsset,
   cfPrimitivesChainsForeignChain,
   hexString,
   numberOrHex,
@@ -12,35 +13,35 @@ import type { EventHandlerArgs } from '../index.js';
 
 const egressId = z.tuple([cfPrimitivesChainsForeignChain, numberOrHex]);
 
-const assetBalancesInFlightPayoutRecorded = z
-  .object({
-    payoutId: z.number(),
-    source: z.discriminatedUnion('__kind', [
-      z.object({
-        __kind: z.literal('Swap'),
-        swapRequestId: numberOrHex,
-        egressId,
-        refundAddress: cfChainsAddressForeignChainAddress,
-        isRefund: z.boolean(),
-      }),
-      z.object({ __kind: z.literal('RejectedDeposit'), depositTransactionHash: hexString }),
-      z.object({
-        __kind: z.literal('LpWithdrawal'),
-        accountId,
-        egressId,
-        extrinsicIndex: z.number(),
-      }),
-      z.object({ __kind: z.literal('ValidatorReimbursement'), egressId }),
-    ]),
-    reference: z.object({
-      broadcastId: z.number(),
-      transferIndex: z.number(),
-      fallbackBroadcastId: z.number().nullish(),
-      blockNumber: z.number(),
-      eventIndex: z.number(),
+const assetBalancesInFlightPayoutRecorded = z.object({
+  payoutId: z.number(),
+  asset: cfPrimitivesChainsAssetsAnyAsset,
+  amount: numberOrHex,
+  source: z.discriminatedUnion('__kind', [
+    z.object({
+      __kind: z.literal('Swap'),
+      swapRequestId: numberOrHex,
+      egressId,
+      refundAddress: cfChainsAddressForeignChainAddress,
+      isRefund: z.boolean(),
     }),
-  })
-  .strict();
+    z.object({ __kind: z.literal('RejectedDeposit'), depositTransactionHash: hexString }),
+    z.object({
+      __kind: z.literal('LpWithdrawal'),
+      accountId,
+      egressId,
+      extrinsicIndex: z.number(),
+    }),
+    z.object({ __kind: z.literal('ValidatorReimbursement'), egressId }),
+  ]),
+  reference: z.object({
+    broadcastId: z.number(),
+    transferIndex: z.number(),
+    fallbackBroadcastId: z.number().nullish(),
+    blockNumber: z.number(),
+    eventIndex: z.number(),
+  }),
+});
 
 export type InFlightPayoutRecordedArgs = z.input<typeof assetBalancesInFlightPayoutRecorded>;
 
