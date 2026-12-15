@@ -41,8 +41,7 @@ describe(purgeSwapRequests, () => {
           {
             originType: 'WALLET',
             srcTxHash: null,
-            expiresAt: { lt: HOUR_AGO },
-            createdAt: { lt: DAY_AGO },
+            expiresAt: { lt: DAY_AGO },
           },
           { srcTxHash: { not: null }, createdAt: { lt: WEEK_AGO } },
         ],

@@ -354,8 +354,7 @@ export const purgeSwapRequests = async (now = Date.now()) => {
         {
           originType: 'WALLET',
           srcTxHash: null, // a wallet can broadcast before expiry and post the hash much later - keep them around for a day before deleting
-          expiresAt: { lt: new Date(now - DEPOSIT_GRACE_MS) },
-          createdAt: { lt: new Date(now - LATE_TX_SUBMISSION_MS) },
+          expiresAt: { lt: new Date(now - LATE_TX_SUBMISSION_MS) },
         },
         { srcTxHash: { not: null }, createdAt: { lt: new Date(now - MAX_TRACKING_MS) } },
       ],
