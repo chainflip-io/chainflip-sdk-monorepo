@@ -61,7 +61,7 @@ enum ThirdPartySwapType {
 
 // one per swap started with a provider, created when we call the provider's swap endpoint.
 // route, amounts and deposit channel are overwritten if the swap is re-requested or requoted
-// before funds arrive. deleted after expiresAt if no swap was created for it
+// before funds arrive. deleted once the tracker stops polling it if no swap was created for it
 model ThirdPartySwapRequest {
   id                          String             @id @default(uuid(7))
   provider                    ThirdPartyProvider
@@ -92,12 +92,12 @@ model ThirdPartySwapRequest {
   swap                        ThirdPartySwap?
 
   @@unique([provider, depositChannelId])
+  @@unique([srcTxHash])
   @@index([depositAddress])
   @@index([routeId])
   @@index([srcAddress])
   @@index([destAddress])
   @@index([refundAddress])
-  @@unique([srcTxHash])
   @@index([expiresAt])
   @@index([createdAt])
   @@map("ThirdPartySwapRequests")
