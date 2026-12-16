@@ -19,7 +19,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@chainflip/bitcoin": "2.3.3",
+    "@chainflip/bitcoin": "2.3.4",
     "@chainflip/rpc": "2.3.4",
     "@chainflip/utils": "2.3.7",
     "@chainflip/solana": "2.3.3",
