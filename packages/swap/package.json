@@ -53,7 +53,7 @@
     "pnpm": ">=9"
   },
   "dependencies": {
-    "@chainflip/bitcoin": "2.3.3",
+    "@chainflip/bitcoin": "2.3.4",
     "@chainflip/processor": "2.3.5",
     "@chainflip/rpc": "2.3.4",
     "@chainflip/utils": "2.3.7",

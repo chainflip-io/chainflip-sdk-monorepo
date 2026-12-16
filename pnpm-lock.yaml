@@ -255,8 +255,8 @@ importers:
         specifier: ^5.0.0
         version: 5.0.0(supports-color@7.2.0)
       bitcoinjs-lib:
-        specifier: ^7.0.1
-        version: 7.0.1(typescript@5.9.3)
+        specifier: ^7.0.2
+        version: 7.0.2(typescript@5.9.3)
       bs58:
         specifier: ^6.0.0
         version: 6.0.0
@@ -279,8 +279,8 @@ importers:
   packages/sdk:
     dependencies:
       '@chainflip/bitcoin':
-        specifier: 2.3.3
-        version: 2.3.3(typescript@5.9.3)
+        specifier: 2.3.4
+        version: 2.3.4(typescript@5.9.3)
       '@chainflip/rpc':
         specifier: 2.3.4
         version: 2.3.4
@@ -310,8 +310,8 @@ importers:
   packages/shared:
     dependencies:
       '@chainflip/bitcoin':
-        specifier: 2.3.3
-        version: 2.3.3(typescript@5.9.3)
+        specifier: 2.3.4
+        version: 2.3.4(typescript@5.9.3)
       '@chainflip/rpc':
         specifier: 2.3.4
         version: 2.3.4
@@ -365,8 +365,8 @@ importers:
   packages/swap:
     dependencies:
       '@chainflip/bitcoin':
-        specifier: 2.3.3
-        version: 2.3.3(typescript@5.9.3)
+        specifier: 2.3.4
+        version: 2.3.4(typescript@5.9.3)
       '@chainflip/processor':
         specifier: 2.3.5
         version: 2.3.5(winston@3.17.0)
@@ -565,8 +565,8 @@ packages:
     resolution: {integrity: sha512-6zABk/ECA/QYSCQ1NGiVwwbQerUCZ+TQbp64Q3AgmfNvurHH0j8TtXa1qbShXA6qqkpAj4V5W8pP6mLe1mcMqA==}
     engines: {node: '>=18'}
 
-  '@chainflip/bitcoin@2.3.3':
-    resolution: {integrity: sha512-e82qvjJTktr38i4khleoUREZXU/wPzi0U81bonH9wdlUCHiuFgcYaRf10PBe6QzIFztw2JvmbDbVcoXQU5KUbA==}
+  '@chainflip/bitcoin@2.3.4':
+    resolution: {integrity: sha512-vgGS/TgsxiQ5rZMgV/VDnul3g2SmJfq0JzWySj4T1T2VAkROXKbj73tDAayxlQzHGSAukcMWtynnt5w+vGD6sw==}
 
   '@chainflip/processor@2.3.5':
     resolution: {integrity: sha512-ytNswv+MFu6uRHSsiP4uv2ZqJgLaJqAaEIUk9p1kTyp4hf/xZz4vpyns9opL9/DNtM8odJw05m4o8c/DZF6WPA==}
@@ -2457,8 +2457,8 @@ packages:
     resolution: {integrity: sha512-XqHsD5LjtshN8yWzRrq2kof57e1eXCGDx3i5+sFKBRi9MktSlXOR4SRLyXLkfzfBmPEs5q/76RotQJuaWg75DQ==}
     engines: {node: '>=7'}
 
-  bitcoinjs-lib@7.0.1:
-    resolution: {integrity: sha512-vwEmpL5Tpj0I0RBdNkcDMXePoaYSTeKY6mL6/l5esbnTs+jGdPDuLp4NY1hSh6Zk5wSgePygZ4Wx5JJao30Pww==}
+  bitcoinjs-lib@7.0.2:
+    resolution: {integrity: sha512-ugLk9SR+2gvhpNA7kqQL1eVDKyBNo/rbr+df72nrZj4OOdZvQRHDVtyogPGXAU2MLQimLL7EbUdz95QGh6Th5Q==}
     engines: {node: '>=18.0.0'}
 
   bn.js@4.12.2:
@@ -5849,11 +5849,11 @@ snapshots:
 
   '@bcoe/v8-coverage@1.0.2': {}
 
-  '@chainflip/bitcoin@2.3.3(typescript@5.9.3)':
+  '@chainflip/bitcoin@2.3.4(typescript@5.9.3)':
     dependencies:
       '@chainflip/utils': 2.3.3
       bignumber.js: 11.1.5
-      bitcoinjs-lib: 7.0.1(typescript@5.9.3)
+      bitcoinjs-lib: 7.0.2(typescript@5.9.3)
       scale-ts: 1.6.1
       zod: 4.6.7
     transitivePeerDependencies:
@@ -8086,7 +8086,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  bitcoinjs-lib@7.0.1(typescript@5.9.3):
+  bitcoinjs-lib@7.0.2(typescript@5.9.3):
     dependencies:
       '@noble/hashes': 1.8.0
       bech32: 2.0.0
