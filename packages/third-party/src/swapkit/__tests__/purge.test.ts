@@ -13,9 +13,8 @@ const prismaMock = vi.hoisted(() => ({
 
 vi.mock('../../prisma.js', () => ({ default: prismaMock }));
 
-const { purgeSwapRequests, startSwapkitTracker, trackedRequestsWhere } = await import(
-  '../tracker.js'
-);
+const { purgeSwapRequests, startSwapkitTracker, trackedRequestsWhere } =
+  await import('../tracker.js');
 
 const NOW = new Date('2026-12-11T12:00:00Z');
 const HOUR_AGO = new Date('2026-12-11T11:00:00Z');

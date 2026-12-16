@@ -593,11 +593,11 @@ describe(Quoter, () => {
       });
       expect(quoter.getReplenishmentFactor('Btc')).toStrictEqual([3n, 2n]);
       // ignores non-quoted assets
-      chainflipAssets.forEach((asset) => {
-        if (asset !== 'Btc') {
+      chainflipAssets
+        .filter((asset) => asset !== 'Btc')
+        .forEach((asset) => {
           expect(quoter.getReplenishmentFactor(asset)).toStrictEqual([1n, 1n]);
-        }
-      });
+        });
       await connectClient({
         name: 'marketMaker1',
         quotedAssets: ['Btc', 'Flip'],
@@ -606,11 +606,11 @@ describe(Quoter, () => {
       // 1.5 + 2.82
       expect(quoter.getReplenishmentFactor('Btc')).toStrictEqual([108n, 25n]);
       expect(quoter.getReplenishmentFactor('Flip')).toStrictEqual([10n, 1n]);
-      chainflipAssets.forEach((asset) => {
-        if (asset !== 'Btc' && asset !== 'Flip') {
+      chainflipAssets
+        .filter((asset) => asset !== 'Btc' && asset !== 'Flip')
+        .forEach((asset) => {
           expect(quoter.getReplenishmentFactor(asset)).toStrictEqual([1n, 1n]);
-        }
-      });
+        });
     });
 
     it('ignores replenishment factors < 0', async () => {

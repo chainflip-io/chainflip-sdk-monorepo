@@ -129,8 +129,7 @@ export default class QuoteRequest {
   private readonly brokerIdSs58: string | undefined;
   private readonly expectedResponseTimeMs: number | undefined;
   private dcaQuoteParams:
-    | (DcaParams & { chunkSize: bigint; additionalSwapDurationSeconds: number })
-    | null = null;
+    (DcaParams & { chunkSize: bigint; additionalSwapDurationSeconds: number }) | null = null;
   private estimatedBoostFeeBps: number | undefined;
   private maxBoostFeeBps: number | undefined;
   private success = false;
