@@ -19,3 +19,11 @@ allowBuilds:
   msgpackr-extract: false
   prisma: false
   utf-8-validate: false
+
+# security overrides for transitive deps pinned by upstream packages.
+# remove once the upstream pins move past the patched versions.
+overrides:
+  # ethers@6 pins ws@8.21.0, socket.io-client/@ethersproject pull older 8.x
+  'ws@>=8.0.0 <8.23.0': '^8.23.1'
+  # @prisma/config pins effect@3.20.0
+  'effect@<3.22.1': '^3.22.1'
