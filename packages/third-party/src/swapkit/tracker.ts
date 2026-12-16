@@ -93,7 +93,7 @@ const realHash = (hash: string | undefined) => (hash && !/^(0x)?0*$/i.test(hash)
 const isPaidLeg = (leg: SwapkitTrackLeg) =>
   Boolean(
     realHash(leg.hash) &&
-      (leg.status === 'completed' || (leg.status === 'refunded' && toDate(leg.finalisedAt))),
+    (leg.status === 'completed' || (leg.status === 'refunded' && toDate(leg.finalisedAt))),
   );
 
 const findDepositHash = (tracked: SwapkitTrackResponse) =>

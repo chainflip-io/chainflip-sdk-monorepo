@@ -1,9 +1,5 @@
 type IgnoredField =
-  | 'prototype'
-  | 'assert'
-  | 'captureStackTrace'
-  | 'prepareStackTrace'
-  | 'stackTraceLimit';
+  'prototype' | 'assert' | 'captureStackTrace' | 'prepareStackTrace' | 'stackTraceLimit';
 
 export default class ServiceError extends Error {
   static badRequest(message: string): ServiceError {

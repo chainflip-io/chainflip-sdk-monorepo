@@ -9,13 +9,7 @@ import { getSwapkitAssets } from './assets.js';
 import type { Chain, ThirdPartySwapRequest } from '../prisma.js';
 
 type SwapkitTrackStatus =
-  | 'not_started'
-  | 'pending'
-  | 'swapping'
-  | 'completed'
-  | 'refunded'
-  | 'unknown'
-  | 'failed';
+  'not_started' | 'pending' | 'swapping' | 'completed' | 'refunded' | 'unknown' | 'failed';
 
 export type SwapkitTrackLeg = {
   status?: SwapkitTrackStatus;

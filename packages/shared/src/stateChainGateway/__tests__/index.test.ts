@@ -1,6 +1,6 @@
+/* eslint-disable max-classes-per-file */
 /* eslint-disable @typescript-eslint/no-empty-function */
 /* eslint-disable lines-between-class-members */
-/* eslint-disable max-classes-per-file */
 import { BytesLike, VoidSigner } from 'ethers';
 import { describe, it, expect, vi } from 'vitest';
 import { ERC20 } from '../../abis/index.js';
