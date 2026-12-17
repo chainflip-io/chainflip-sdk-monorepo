@@ -49,7 +49,7 @@
     "supertest": "^7.2.2"
   },
   "engines": {
-    "node": "26.12.1",
+    "node": "26.15.1",
     "pnpm": ">=9"
   },
   "dependencies": {
