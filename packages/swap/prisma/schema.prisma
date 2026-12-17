@@ -459,6 +459,8 @@ model Egress {
   inFlightPayoutRecordedBlockIndex      String?
   broadcast                             Broadcast?    @relation(fields: [broadcastId], references: [id])
   broadcastId                           BigInt?
+  fallbackBroadcast                     Broadcast?    @relation("fallbackBroadcast", fields: [fallbackBroadcastId], references: [id])
+  fallbackBroadcastId                   BigInt?
   swapRequests                          SwapRequest[] @relation("egress")
   refundedSwapRequests                  SwapRequest[] @relation("refundEgress")
   failedSwaps                           FailedSwap[]
@@ -475,6 +477,7 @@ model Broadcast {
   nativeId            BigInt
   chain               Chain
   egresses            Egress[]
+  fallbackForEgresses Egress[]     @relation("fallbackBroadcast")
   requestedAt         DateTime
   requestedBlockIndex String
   succeededAt         DateTime?

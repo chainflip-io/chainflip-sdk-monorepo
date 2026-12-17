@@ -53,9 +53,9 @@ const failedSwapWithChannelsInclude = {
 
 const swapRequestInclude = {
   swaps: { include: { fees: true }, orderBy: { nativeId: 'asc' } },
-  egress: { include: { broadcast: true } },
-  fallbackEgress: { include: { broadcast: true } },
-  refundEgress: { include: { broadcast: true } },
+  egress: { include: { broadcast: true, fallbackBroadcast: true } },
+  fallbackEgress: { include: { broadcast: true, fallbackBroadcast: true } },
+  refundEgress: { include: { broadcast: true, fallbackBroadcast: true } },
   fees: true,
   ignoredEgresses: true,
   swapDepositChannel: {
@@ -401,6 +401,8 @@ export const getEgressStatusFields = async (
       nativeId: 0n,
       id: 0n,
       fallbackDestinationAddress: null,
+      fallbackBroadcastId: null,
+      fallbackBroadcast: null,
       inFlightPayoutId: failedSwap.inFlightPayoutId,
       inFlightPayoutRecordedAt: failedSwap.inFlightPayoutRecordedAt,
       inFlightPayoutRecordedBlockIndex: failedSwap.inFlightPayoutRecordedBlockIndex,
@@ -496,6 +498,8 @@ export const getSwapState = async (
     }
   } else if (
     swapRequest?.ignoredEgresses?.length ||
+    swapEgress?.fallbackBroadcast ||
+    refundEgress?.fallbackBroadcast ||
     egress?.broadcast?.abortedAt ||
     swapRequest?.fallbackEgress?.broadcast?.succeededAt ||
     swapRequest?.fallbackEgress?.broadcast?.abortedAt

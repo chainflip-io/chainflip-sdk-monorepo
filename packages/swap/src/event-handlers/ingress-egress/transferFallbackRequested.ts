@@ -73,12 +73,64 @@ export type TransferFallbackRequestedArgsMap = {
   [chain in ChainflipChain]: z.input<(typeof schemas)[chain]>;
 };
 
+type TransferFallbackRequestedArgs = z.output<(typeof schemas)[ChainflipChain]>;
+
+// for EVM
+const handleSignedFallbackCall = async (
+  chain: ChainflipChain,
+  args: TransferFallbackRequestedArgs,
+  { prisma, event, block }: EventHandlerArgs,
+) => {
+  const address = { equals: args.destinationAddress, mode: 'insensitive' } as const;
+
+  const egress = await prisma.egress.findFirst({
+    where: {
+      chain,
+      amount: args.amount.toString(),
+      broadcastId: { not: null },
+      fallbackBroadcastId: null,
+      OR: [
+        { swapRequests: { some: { destAsset: args.asset, destAddress: address } } },
+        { refundedSwapRequests: { some: { srcAsset: args.asset, fokRefundAddress: address } } },
+      ],
+    },
+    orderBy: { nativeId: 'desc' },
+  });
+
+  if (!egress) {
+    logger.warn('no egress found for transferFallbackRequested', {
+      block: block.height,
+      indexInBlock: event.indexInBlock,
+      name: event.name,
+      broadcastId: args.broadcastId,
+    });
+    return;
+  }
+
+  const broadcast = await prisma.broadcast.create({
+    data: {
+      chain,
+      nativeId: args.broadcastId,
+      requestedAt: new Date(block.timestamp),
+      requestedBlockIndex: `${block.height}-${event.indexInBlock}`,
+    },
+  });
+
+  await prisma.egress.update({
+    where: { id: egress.id },
+    data: { fallbackBroadcastId: broadcast.id },
+  });
+};
+
 const transferFallbackRequested =
   (chain: ChainflipChain) =>
   async ({ prisma, event, block }: EventHandlerArgs) => {
     const args = schemas[chain].parse(event.args);
 
-    if (!args.egressDetails) return;
+    if (!args.egressDetails) {
+      await handleSignedFallbackCall(chain, args, { prisma, event, block });
+      return;
+    }
 
     const egresses = await prisma.broadcast
       .findUnique({ where: { nativeId_chain: { chain, nativeId: args.broadcastId } } })
