@@ -67,7 +67,7 @@
   },
   "dependencies": {
     "@chainflip/bitcoin": "2.3.4",
-    "@chainflip/rpc": "2.3.4",
+    "@chainflip/rpc": "2.3.5",
     "@chainflip/solana": "2.3.3",
     "@chainflip/utils": "2.3.7",
     "axios": "^1.20.0",
