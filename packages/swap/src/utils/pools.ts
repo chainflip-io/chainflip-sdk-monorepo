@@ -59,9 +59,17 @@ export const getDeployedLiquidity = async (fromAsset: ChainflipAsset, toAsset: C
     : (await deployedLiquidityCache.get(fromAsset)).quoteLiquidityAmount;
 };
 
-export const getTotalLiquidity = async (fromAsset: ChainflipAsset, toAsset: ChainflipAsset) => {
-  const undeployedLiquidity = await getUndeployedLiquidity(toAsset);
-  return (await getDeployedLiquidity(fromAsset, toAsset)) + undeployedLiquidity;
+export const getTotalLiquidity = async (
+  fromAsset: ChainflipAsset,
+  toAsset: ChainflipAsset,
+  undeployedMultiplier: [numerator: bigint, denominator: bigint] = [1n, 1n],
+) => {
+  const [numerator, denominator] = undeployedMultiplier;
+  const [deployedLiquidity, undeployedLiquidity] = await Promise.all([
+    getDeployedLiquidity(fromAsset, toAsset),
+    getUndeployedLiquidity(toAsset),
+  ]);
+  return deployedLiquidity + (undeployedLiquidity * numerator) / denominator;
 };
 
 const getActiveBaseAssets = async (): Promise<ChainflipAsset[]> => {

@@ -474,6 +474,7 @@ export default class Quoter {
     this.replenishmentFactors = createInternalAssetMap((asset) => {
       const factor = this.accountIdToSocket
         .values()
+        .filter((socket) => !socket.data.beta)
         .reduce(
           (acc, socket) => acc.plus(socket.data.replenishmentFactors[asset] ?? 0),
           new BigNumber(0),

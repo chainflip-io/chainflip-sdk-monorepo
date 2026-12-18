@@ -1577,9 +1577,10 @@ describe('server', () => {
       env.DCA_DEFAULT_SELL_CHUNK_SIZE_USD = 2000;
       env.DCA_100K_USD_PRICE_IMPACT_PERCENT = {};
       vi.mocked(getUsdValue).mockResolvedValue('9800');
-      vi.mocked(getTotalLiquidity)
-        .mockResolvedValueOnce(BigInt(100e6))
-        .mockResolvedValueOnce(BigInt(0));
+      vi.mocked(getTotalLiquidity).mockImplementation(
+        async (_from, _to, [numerator, denominator] = [1n, 1n]) =>
+          (BigInt(60e6) * numerator) / denominator,
+      );
       vi.mocked(Quoter.prototype.getReplenishmentFactor).mockReturnValueOnce([2n, 1n]);
 
       mockRpcResponse((url, data: any) => {
@@ -1650,6 +1651,8 @@ describe('server', () => {
 
       expect(status).toBe(200);
       expect(body).toMatchSnapshot();
+      expect(getTotalLiquidity).toHaveBeenCalledWith('Eth', 'Usdc', [2n, 1n]);
+      expect(getTotalLiquidity).toHaveBeenCalledWith('Eth', 'Usdc');
     });
 
     it('gets the DCA quote with a boost quote and broker fees', async () => {

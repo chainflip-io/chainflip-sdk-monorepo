@@ -622,6 +622,23 @@ describe(Quoter, () => {
       expect(quoter.getReplenishmentFactor('Btc')).toStrictEqual([1n, 1n]);
     });
 
+    it('ignores replenishment factors of beta market makers', async () => {
+      await connectClient({
+        name: 'betaMarketMaker',
+        quotedAssets: ['Btc'],
+        beta: true,
+        replenishmentFactors: { Btc: 5 },
+      });
+      expect(quoter.getReplenishmentFactor('Btc')).toStrictEqual([1n, 1n]);
+
+      await connectClient({
+        name: 'marketMaker',
+        quotedAssets: ['Btc'],
+        replenishmentFactors: { Btc: 1.5 },
+      });
+      expect(quoter.getReplenishmentFactor('Btc')).toStrictEqual([3n, 2n]);
+    });
+
     it('disconnects duplicate sockets', async () => {
       const mm = await connectClient({ name: 'marketMaker', quotedAssets: ['Btc'] });
       const limitOrders = quoter.getLimitOrders('Btc', 'Usdc', ONE_BTC);
