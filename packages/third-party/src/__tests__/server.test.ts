@@ -41,6 +41,45 @@ describe('third-party server', () => {
     expect(res.text).toBe('OK');
   });
 
+  it('logs the client details with each completed request', async () => {
+    const server = await loadApp();
+    const { default: logger } = await import('../logger.js');
+    const info = vi.spyOn(logger, 'info');
+
+    const res = await request(server)
+      .post('/third-party/unknown')
+      .set('cf-connecting-ip', CLIENT_IP)
+      .set('cf-ipcountry', 'T1')
+      .set('user-agent', 'curl/7.88.1')
+      .send({ a: 1 });
+
+    expect(res.status).toBe(404);
+    expect(info).toHaveBeenCalledWith('request completed', {
+      reqId: res.headers['x-request-id'],
+      method: 'POST',
+      url: '/third-party/unknown',
+      statusCode: 404,
+      durationMs: expect.any(Number),
+      ip: CLIENT_IP,
+      country: 'T1',
+      userAgent: 'curl/7.88.1',
+      contentLength: '7',
+    });
+  });
+
+  it('does not log a spoofable forwarded IP on mainnet', async () => {
+    const server = await loadApp();
+    const { default: logger } = await import('../logger.js');
+    const info = vi.spyOn(logger, 'info');
+
+    await request(server).get('/healthcheck').set('x-forwarded-for', CLIENT_IP);
+
+    expect(info).toHaveBeenCalledWith(
+      'request completed',
+      expect.objectContaining({ url: '/healthcheck', ip: undefined }),
+    );
+  });
+
   describe('on mainnet', () => {
     it('returns 404 for unknown routes', async () => {
       const res = await request(await loadApp())
