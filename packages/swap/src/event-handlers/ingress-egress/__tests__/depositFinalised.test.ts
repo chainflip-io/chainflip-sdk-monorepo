@@ -357,6 +357,7 @@ describe(depositFinalised, () => {
           "amount": "99999999",
           "broadcastId": null,
           "chain": "Solana",
+          "fallbackBroadcastId": null,
           "fallbackDestinationAddress": null,
           "id": Any<BigInt>,
           "inFlightPayoutId": null,
