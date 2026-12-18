@@ -1,6 +1,7 @@
 import { describe, it, beforeAll, expect, vi } from 'vitest';
 import prisma from '../../client.js';
-import { getPools, getDeployedLiquidity, warmCaches } from '../pools.js';
+import { getLpAccounts } from '../lp.js';
+import { getPools, getDeployedLiquidity, getTotalLiquidity, warmCaches } from '../pools.js';
 import { getPoolDepth } from '../rpc.js';
 
 vi.mock('../rpc.js', () => ({
@@ -96,5 +97,17 @@ describe(warmCaches, () => {
     await getDeployedLiquidity('Btc', 'Usdc');
 
     expect(getPoolDepthSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe(getTotalLiquidity, () => {
+  it('applies the multiplier to the undeployed liquidity only', async () => {
+    vi.mocked(getLpAccounts).mockResolvedValueOnce([
+      { assetBalances: { Solana: { SOL: 500n } } },
+      { assetBalances: { Solana: { SOL: 100n } } },
+    ] as any);
+
+    expect(await getTotalLiquidity('Usdc', 'Sol')).toBe(1600n);
+    expect(await getTotalLiquidity('Usdc', 'Sol', [5n, 2n])).toBe(2500n);
   });
 });
