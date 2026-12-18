@@ -7,6 +7,7 @@ import { handleError } from './middlewares/handleError.js';
 import { createIpBlacklist } from './middlewares/ipBlacklist.js';
 import { createRateLimit } from './middlewares/rateLimit.js';
 import router from './router.js';
+import { getClientIp } from './utils/clientIp.js';
 import ServiceError from './utils/ServiceError.js';
 
 const app = fastify({
@@ -30,6 +31,9 @@ app.addHook('onRequest', async (req, reply) => {
   reply.header('x-request-id', req.id);
 });
 
+const headerValue = (value: string | string[] | undefined) =>
+  Array.isArray(value) ? value.join(', ') : value;
+
 app.addHook('onResponse', async (req, reply) => {
   logger.info('request completed', {
     reqId: req.id,
@@ -37,6 +41,11 @@ app.addHook('onResponse', async (req, reply) => {
     url: req.url,
     statusCode: reply.statusCode,
     durationMs: Math.round(reply.elapsedTime),
+    // client details to tie abusive requests to their origin (cloudflare reports tor as "T1")
+    ip: getClientIp(req),
+    country: headerValue(req.headers['cf-ipcountry']),
+    userAgent: headerValue(req.headers['user-agent']),
+    contentLength: headerValue(req.headers['content-length']),
   });
 });
 
