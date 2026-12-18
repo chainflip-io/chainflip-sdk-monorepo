@@ -63,7 +63,7 @@
     "@polkadot/types": "^16.5.6",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
-    "axios": "^1.20.0",
+    "axios": "^1.22.0",
     "bignumber.js": "^9.3.0",
     "bullmq": "^5.74.1",
     "cors": "^2.8.5",
