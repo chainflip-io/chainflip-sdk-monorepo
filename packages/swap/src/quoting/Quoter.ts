@@ -146,8 +146,12 @@ export default class Quoter {
         });
       });
 
-      socket.on('disconnect', () => {
-        logger.info('market maker disconnected', { marketMaker: socket.data.marketMaker });
+      socket.on('disconnect', (reason, description) => {
+        logger.info('market maker disconnected', {
+          marketMaker: socket.data.marketMaker,
+          reason,
+          description,
+        });
         this.balanceTracker.remove(socket.data.marketMaker);
         this.accountIdToSocket.delete(socket.data.marketMaker);
         this.updateReplenishmentFactors();
