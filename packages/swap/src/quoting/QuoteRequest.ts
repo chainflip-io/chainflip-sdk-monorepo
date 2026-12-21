@@ -434,10 +434,8 @@ export default class QuoteRequest {
   ): Promise<bigint> {
     assert(from === 'Usdc' || to === 'Usdc', 'one asset must be USDC');
     if (from === 'Usdc' && to === 'Usdc') return 0n;
-    const liquidty = await getTotalLiquidity(from, to);
-    if (type === 'REGULAR') return liquidty;
-    const [numerator, denominator] = this.quoter.getReplenishmentFactor(to);
-    return (liquidty * numerator) / denominator;
+    if (type === 'REGULAR') return getTotalLiquidity(from, to);
+    return getTotalLiquidity(from, to, this.quoter.getReplenishmentFactor(to));
   }
 
   private async eagerLiquidityExists(
