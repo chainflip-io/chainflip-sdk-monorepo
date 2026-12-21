@@ -31,7 +31,7 @@ import {
 import { getAssetPrice } from '../pricing/index.js';
 import { Brand } from '../utils/brands.js';
 import { handleExit } from '../utils/function.js';
-import baseLogger, { logStorage } from '../utils/logger.js';
+import baseLogger, { inspectError, logStorage } from '../utils/logger.js';
 
 const logger = baseLogger.child({ module: 'quoter' });
 
@@ -150,7 +150,7 @@ export default class Quoter {
         logger.info('market maker disconnected', {
           marketMaker: socket.data.marketMaker,
           reason,
-          description,
+          description: inspectError(description),
         });
         this.balanceTracker.remove(socket.data.marketMaker);
         this.accountIdToSocket.delete(socket.data.marketMaker);
