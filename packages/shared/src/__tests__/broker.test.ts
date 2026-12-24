@@ -1648,7 +1648,11 @@ describe(broker.requestAccountCreationDepositAddress, () => {
     asset: { asset: 'BTC', chain: 'Bitcoin' },
     refundAddress: 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
     signatureData: {
-      Ethereum: { signature: '0x1234', signer: '0x5678', sigType: 'Eip712' },
+      Ethereum: {
+        signature: `0x${'12'.repeat(65)}`,
+        signer: `0x${'56'.repeat(20)}`,
+        sigType: 'Eip712',
+      },
     },
     transactionMetadata: { nonce: 1, expiryBlock: 1000 },
     boostFeeBps: 5,
@@ -1683,7 +1687,13 @@ describe(broker.requestAccountCreationDepositAddress, () => {
         jsonrpc: '2.0',
         method: 'broker_request_account_creation_deposit_address',
         params: [
-          { Ethereum: { signature: '0x1234', signer: '0x5678', sig_type: 'Eip712' } },
+          {
+            Ethereum: {
+              signature: `0x${'12'.repeat(65)}`,
+              signer: `0x${'56'.repeat(20)}`,
+              sig_type: 'Eip712',
+            },
+          },
           { nonce: 1, expiry_block: 1000 },
           { asset: 'BTC', chain: 'Bitcoin' },
           5,

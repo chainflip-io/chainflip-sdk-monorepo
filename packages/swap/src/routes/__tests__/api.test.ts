@@ -1,13 +1,13 @@
 import { HttpClient } from '@chainflip/rpc';
 import type { ChainflipNetwork } from '@chainflip/utils/chainflip';
 import request from 'supertest';
-import { vi, describe, it, beforeAll, beforeEach, afterEach, expect } from 'vitest';
+import { vi, describe, it, beforeAll, beforeEach, afterEach, expect, onTestFinished } from 'vitest';
 import type { z } from 'zod';
 import { getAccountCreationDepositChannelSchema } from '@/shared/api/openAccountCreationDepositChannel.js';
 import { getOpenSwapDepositChannelSchema } from '@/shared/api/openSwapDepositChannel.js';
 import * as broker from '@/shared/broker.js';
 import { environment, mockRpcResponse } from '@/shared/tests/fixtures.js';
-import prisma from '../../client.js';
+import prisma, { Prisma } from '../../client.js';
 import env from '../../config/env.js';
 import server from '../../server.js';
 
@@ -219,6 +219,78 @@ describe('openSwapDepositChannel', () => {
         },
       },
     );
+  });
+
+  const swapBodyWithQuote = {
+    srcAsset: { asset: 'ETH', chain: 'Ethereum' },
+    destAsset: { asset: 'USDC', chain: 'Ethereum' },
+    destAddress: '0xa56A6be23b6Cf39D9448FF6e897C29c41c8fbDFF',
+    amount: '1000000000000000000',
+    fillOrKillParams: {
+      refundAddress: '0xa56A6be23b6Cf39D9448FF6e897C29c41c8fbDFF',
+      refundCcmMetadata: null,
+      retryDurationBlocks: 2,
+      minPriceX128: '1',
+      maxOraclePriceSlippage: 50,
+    },
+    quote: { egressAmount: '1516888820', estimatedPrice: '1516.91' },
+  } as const;
+
+  const openedChannel = {
+    sourceChainExpiryBlock: 1000n,
+    address: 'address',
+    channelId: 888,
+    issuedBlock: 123,
+    channelOpeningFee: 100n,
+  };
+
+  it('returns the channel if the slippage tolerance does not fit in the column', async () => {
+    mockRpcResponse({ data: environment() });
+    vi.mocked(broker.requestSwapDepositAddress).mockResolvedValueOnce(openedChannel);
+
+    const result = await client.openSwapDepositChannel({
+      body: {
+        ...swapBodyWithQuote,
+        fillOrKillParams: {
+          ...swapBodyWithQuote.fillOrKillParams,
+          minPriceX128: (2n ** 256n - 1n).toString(),
+        },
+      },
+    });
+
+    expect(result.status).toBe(201);
+    const channel = await prisma.swapDepositChannel.findFirstOrThrow({ include: { quote: true } });
+    expect(channel.fokMinPriceX128?.toFixed()).toBe((2n ** 256n - 1n).toString());
+    expect(channel.quote).toMatchObject({ slippageTolerancePercent: null });
+  });
+
+  it('updates the channel if the processor inserts it during the upsert', async () => {
+    mockRpcResponse({ data: environment() });
+    vi.mocked(broker.requestSwapDepositAddress).mockResolvedValueOnce(openedChannel);
+    // the methods of the prisma client are proxied, so the spy cannot fall back to the original
+    const upsert = prisma.swapDepositChannel.upsert.bind(prisma.swapDepositChannel);
+    const spy = vi
+      .spyOn(prisma.swapDepositChannel, 'upsert')
+      .mockImplementation(upsert as never)
+      .mockImplementationOnce((async ({ create }: Prisma.SwapDepositChannelUpsertArgs) => {
+        const { quote: _quote, ...data } = create as Prisma.SwapDepositChannelCreateInput;
+        await prisma.swapDepositChannel.create({ data: { ...data, openedThroughBackend: false } });
+        throw new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+          code: 'P2002',
+          clientVersion: 'test',
+        });
+      }) as never);
+    onTestFinished(() => {
+      prisma.swapDepositChannel.upsert = upsert as never;
+    });
+
+    const result = await client.openSwapDepositChannel({ body: swapBodyWithQuote });
+
+    expect(result.status).toBe(201);
+    expect(spy).toHaveBeenCalledTimes(2);
+    const channels = await prisma.swapDepositChannel.findMany({ include: { quote: true } });
+    expect(channels).toHaveLength(1);
+    expect(channels[0]).toMatchObject({ openedThroughBackend: true, quote: expect.anything() });
   });
 
   it('creates channel with boost and dca and stores quote in the database', async () => {
@@ -1294,7 +1366,7 @@ describe('openAccountCreationDepositChannel', () => {
         refundAddress: '0x10C6E9530F1C1AF873a391030a1D9E8ed0630D26',
         signatureData: {
           Ethereum: {
-            signature: '0x1234567890',
+            signature: `0x${'12'.repeat(65)}`,
             signer: '0x10C6E9530F1C1AF873a391030a1D9E8ed0630D26',
             sigType: 'Eip712',
           },
@@ -1327,7 +1399,7 @@ describe('openAccountCreationDepositChannel', () => {
           {
             "Ethereum": {
               "sig_type": "Eip712",
-              "signature": "0x1234567890",
+              "signature": "0x1212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212",
               "signer": "0x10C6E9530F1C1AF873a391030a1D9E8ed0630D26",
             },
           },
@@ -1393,7 +1465,7 @@ describe('openAccountCreationDepositChannel', () => {
         refundAddress: '0x10C6E9530F1C1AF873a391030a1D9E8ed0630D26',
         signatureData: {
           Ethereum: {
-            signature: '0x1234567890',
+            signature: `0x${'12'.repeat(65)}`,
             signer: '0x10C6E9530F1C1AF873a391030a1D9E8ed0630D26',
             sigType: 'Eip712',
           },
@@ -1437,7 +1509,7 @@ describe('openAccountCreationDepositChannel', () => {
         refundAddress: '15DQWnuLk3QbeYnUE7R5d35u3JXgPt6VxoJtZxa2xYHcQZue',
         signatureData: {
           Ethereum: {
-            signature: '0x1234567890',
+            signature: `0x${'12'.repeat(65)}`,
             signer: '0x10C6E9530F1C1AF873a391030a1D9E8ed0630D26',
             sigType: 'Eip712',
           },

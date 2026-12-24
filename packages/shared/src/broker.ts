@@ -19,7 +19,7 @@ import {
 } from './api/openAccountCreationDepositChannel.js';
 import { transformKeysToCamelCase } from './objects.js';
 import {
-  numericString,
+  u256String,
   assetAndChain,
   unsignedInteger,
   DOT_PREFIX,
@@ -71,7 +71,7 @@ const transformedFokSchema = z
   .object({
     retryDurationBlocks: u32,
     refundAddress: z.string(),
-    minPriceX128: numericString,
+    minPriceX128: u256String,
     maxOraclePriceSlippage: basisPoints.nullish().transform((v) => v ?? null),
     refundCcmMetadata: transformedCcmParamsSchema.nullable().optional().default(null),
   })

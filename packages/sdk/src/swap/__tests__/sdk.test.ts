@@ -2922,7 +2922,11 @@ describe(SwapSDK, () => {
 
   describe(SwapSDK.prototype.requestAccountCreationDepositAddress, () => {
     const signatureData = {
-      Ethereum: { signature: '0x1234', signer: '0x5678', sigType: 'Eip712' },
+      Ethereum: {
+        signature: `0x${'12'.repeat(65)}`,
+        signer: `0x${'56'.repeat(20)}`,
+        sigType: 'Eip712',
+      },
     } as const;
     const transactionMetadata = { nonce: 1, expiryBlock: 1000 };
 
@@ -2976,7 +2980,13 @@ describe(SwapSDK, () => {
           jsonrpc: '2.0',
           method: 'broker_request_account_creation_deposit_address',
           params: [
-            { Ethereum: { signature: '0x1234', signer: '0x5678', sig_type: 'Eip712' } },
+            {
+              Ethereum: {
+                signature: `0x${'12'.repeat(65)}`,
+                signer: `0x${'56'.repeat(20)}`,
+                sig_type: 'Eip712',
+              },
+            },
             { nonce: 1, expiry_block: 1000 },
             { asset: 'BTC', chain: 'Bitcoin' },
             5,

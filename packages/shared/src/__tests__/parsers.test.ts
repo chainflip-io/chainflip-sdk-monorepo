@@ -2,7 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   assetAndChain,
   chainflipAddress,
+  basisPoints,
+  hexStringWithByteSize,
   hexStringWithMaxByteSize,
+  u256String,
   u128,
   u16,
   u32,
@@ -113,7 +116,48 @@ describe('unsignedInteger', () => {
   });
 });
 
+describe('hexStringWithByteSize', () => {
+  it('accepts exactly the given number of bytes', () => {
+    expect(hexStringWithByteSize(2).parse('0xAbcd')).toBe('0xAbcd');
+  });
+
+  it.each(['0x', '0xab', '0xabc', '0xabcdef'])('rejects %s', (value) => {
+    expect(hexStringWithByteSize(2).safeParse(value).success).toBe(false);
+  });
+});
+
+describe('basisPoints', () => {
+  it.each([0, 50, 0xffff])('accepts %s', (value) => {
+    expect(basisPoints.parse(value)).toBe(value);
+  });
+
+  it.each([-1, 0.5, 0x10000])('rejects %s', (value) => {
+    expect(basisPoints.safeParse(value).success).toBe(false);
+  });
+});
+
+describe('u256String', () => {
+  it('accepts u256::MAX', () => {
+    const max = (2n ** 256n - 1n).toString();
+    expect(u256String.parse(max)).toBe(max);
+  });
+
+  it.each([(2n ** 256n).toString(), '9'.repeat(200)])('rejects %s', (value) => {
+    expect(() => u256String.parse(value)).toThrow('must be less than 2^256');
+  });
+
+  it('returns a validation error for non-numeric strings', () => {
+    expect(u256String.safeParse('abc').success).toBe(false);
+  });
+});
+
 describe('hexStringWithMaxByteSize', () => {
+  it.each(['0x1', '0xabc', '0X00'])('rejects %s, which cannot be decoded to bytes', (value) => {
+    expect(() => hexStringWithMaxByteSize(100).parse(value)).toThrow(
+      'must be a hex string of whole bytes',
+    );
+  });
+
   it('should accept hex string', () => {
     expect(hexStringWithMaxByteSize(100).parse('0x0123456789abcdef')).toEqual('0x0123456789abcdef');
   });
@@ -123,7 +167,9 @@ describe('hexStringWithMaxByteSize', () => {
   });
 
   it('should reject non hex strings', () => {
-    expect(() => hexStringWithMaxByteSize(100).parse('hello')).toThrow('Invalid input');
+    expect(() => hexStringWithMaxByteSize(100).parse('hello')).toThrow(
+      'must be a hex string of whole bytes',
+    );
   });
 
   it('should reject strings larger than max byte size', () => {

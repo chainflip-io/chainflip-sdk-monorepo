@@ -1,6 +1,6 @@
 import { ChainflipNetwork } from '@chainflip/utils/chainflip';
 import { z } from 'zod';
-import { assetAndChain, hexString, u16, u32 } from '../parsers.js';
+import { assetAndChain, hexStringWithByteSize, u16, u32 } from '../parsers.js';
 import { validateAddress } from '../validation/addressValidation.js';
 
 export type AccountCreationDepositChannelParams = z.input<
@@ -13,8 +13,8 @@ export const getAccountCreationDepositChannelSchema = (network: ChainflipNetwork
       signatureData: z.object({
         Ethereum: z
           .object({
-            signature: hexString,
-            signer: hexString,
+            signature: hexStringWithByteSize(65),
+            signer: hexStringWithByteSize(20),
             sigType: z.literal('Eip712'),
           })
           .transform(({ sigType, ...rest }) => ({

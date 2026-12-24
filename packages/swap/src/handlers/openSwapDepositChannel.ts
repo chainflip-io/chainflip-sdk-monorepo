@@ -22,8 +22,16 @@ const getSlippageTolerancePercent = (
     getPriceFromPriceX128(input.fillOrKillParams.minPriceX128, srcAsset, destAsset),
   );
 
-  return estimatedPrice && fokMinPrice && (100 * (estimatedPrice - fokMinPrice)) / estimatedPrice;
+  const slippageTolerancePercent =
+    estimatedPrice && fokMinPrice && (100 * (estimatedPrice - fokMinPrice)) / estimatedPrice;
+
+  // a min price far above the quoted price yields a value that does not fit in the DECIMAL(65,30)
+  // column. it is only informational and must not fail the request once the channel is open
+  return Math.abs(slippageTolerancePercent) < 1e35 ? slippageTolerancePercent : undefined;
 };
+
+const isUniqueConstraintError = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 
 export const openSwapDepositChannel = async (
   input: z.output<ReturnType<typeof getOpenSwapDepositChannelSchema>>,
@@ -128,7 +136,7 @@ export const openSwapDepositChannel = async (
       },
     };
 
-  const channel = await prisma.swapDepositChannel.upsert({
+  const channelArgs = {
     where: {
       issuedBlock_srcChain_channelId: {
         channelId: blockInfo.channelId,
@@ -166,6 +174,13 @@ export const openSwapDepositChannel = async (
       requestOrigin,
       quote: quoteParam,
     },
+  } satisfies Prisma.SwapDepositChannelUpsertArgs;
+
+  const channel = await prisma.swapDepositChannel.upsert(channelArgs).catch((error) => {
+    // the processor can insert the channel between the select and the insert of the upsert. it
+    // exists by now, so the second attempt updates it
+    if (isUniqueConstraintError(error)) return prisma.swapDepositChannel.upsert(channelArgs);
+    throw error;
   });
 
   return {

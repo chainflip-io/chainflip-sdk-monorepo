@@ -23,6 +23,13 @@ describe(validatePolkadotAddress, () => {
     expect(validatePolkadotAddress('1exaAg2VJRQbyUBAeXcktChCAqjVP9TUxF3zo23R2T6EGde')).toBe(false);
   });
 
+  it.each([
+    'E8LMfkG9mnEs2NrTi2eU6rguSCRvxucBGZn1jGDnErM3Fgm', // kusama
+    '5DcihMQPXQmK7NZQh1Dba9VgkqvC8J6Ritj2d4zGJSdrJJmj', // generic substrate
+  ])('rejects addresses of other substrate networks (%s)', (address) => {
+    expect(validatePolkadotAddress(address)).toBe(false);
+  });
+
   it('rejects invalid pubkey', () => {
     expect(
       validatePolkadotAddress('0x2afba9278e30ccf6a6ceb3a8b6e336b70068f045c666f2e7f4f9cc5f47db8'),

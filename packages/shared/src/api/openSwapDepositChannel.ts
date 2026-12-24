@@ -12,6 +12,9 @@ const assets = z.object({
 // these amounts are stored in DECIMAL(30,0) columns
 const amountString = numericString.max(30, { message: 'must have at most 30 digits' });
 
+// these percentages are stored in DECIMAL(65,30) columns
+const percentage = z.number().gt(-1e35).lt(1e35);
+
 export const getOpenSwapDepositChannelSchema = (network: ChainflipNetwork) =>
   z
     .intersection(
@@ -34,8 +37,8 @@ export const getOpenSwapDepositChannelSchema = (network: ChainflipNetwork) =>
               .string()
               .regex(/^[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?$/i, { message: 'must be a decimal number' })
               .refine((v) => Number(v) < 1e35, { message: 'must be less than 10^35' }),
-            recommendedSlippageTolerancePercent: z.number().optional(),
-            recommendedLivePriceSlippageTolerancePercent: z.number().optional(),
+            recommendedSlippageTolerancePercent: percentage.optional(),
+            recommendedLivePriceSlippageTolerancePercent: percentage.optional(),
           })
           .optional(),
       }),

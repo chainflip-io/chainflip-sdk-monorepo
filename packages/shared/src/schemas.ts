@@ -16,6 +16,7 @@ import {
   hexString,
   booleanString,
   basisPoints,
+  u256String,
   u16,
   u32,
 } from './parsers.js';
@@ -190,7 +191,7 @@ export type SwapFeeType = 'IngressDepositChannel' | 'IngressVaultSwap' | 'Networ
 export const fillOrKillParams = z.object({
   retryDurationBlocks: u32,
   refundAddress: z.string(),
-  minPriceX128: numericString,
+  minPriceX128: u256String,
   maxOraclePriceSlippage: basisPoints.nullish().transform((v) => v ?? null),
   refundCcmMetadata: ccmParamsSchema.nullish().optional().default(null),
 });

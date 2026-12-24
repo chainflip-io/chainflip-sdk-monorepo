@@ -40,9 +40,13 @@ export const jsonBodyParser = (
 const swappingModuleErrorRegex =
   /^RPC error \[-32024\]: KnownModuleError \{ pallet: "Swapping", name: "(\w+)", error: "([^"]*)" \}/;
 
+// errors of the runtime apis that validate and encode swap parameters. they carry either the name of
+// a pallet error or a plain message
+const dispatchErrorRegex = /^RPC error \[-32021\]: DispatchError: (.+)$/;
+
 // swapping pallet errors caused by invalid user-supplied parameters of the extrinsics submitted by
 // this service (opening deposit channels, encoding vault swaps, opening account creation channels).
-// other errors of the pallet (e.g. safe mode, missing oracle prices) are server-side problems
+// other errors of the pallet (e.g. safe mode) are server-side problems
 const clientSwappingModuleErrors = new Set([
   'IncompatibleAssetAndAddress',
   'InvalidEgressAddress',
@@ -64,6 +68,15 @@ const clientSwappingModuleErrors = new Set([
   'InvalidUserSignatureData',
   'InvalidTransactionMetadata',
   'AccountAlreadyExists',
+  // raised if live price protection is requested for an asset without an oracle. stale or missing
+  // prices of supported assets do not raise it
+  'OraclePriceNotAvailable',
+]);
+
+const clientDispatchErrorMessages = new Set([
+  'Invalid CCM',
+  'Destination chain does not support CCM',
+  'Vault swaps with CCM are not supported for the Bitcoin Chain',
 ]);
 
 const toServiceError = (error: unknown): ServiceError | null => {
@@ -73,6 +86,15 @@ const toServiceError = (error: unknown): ServiceError | null => {
     const match = swappingModuleErrorRegex.exec(error.message);
     if (match && clientSwappingModuleErrors.has(match[1])) {
       return ServiceError.badRequest(`${match[1]}: ${match[2]}`);
+    }
+
+    const dispatchError = dispatchErrorRegex.exec(error.message)?.[1];
+    if (
+      dispatchError &&
+      (clientSwappingModuleErrors.has(dispatchError) ||
+        clientDispatchErrorMessages.has(dispatchError))
+    ) {
+      return ServiceError.badRequest(dispatchError);
     }
   }
 

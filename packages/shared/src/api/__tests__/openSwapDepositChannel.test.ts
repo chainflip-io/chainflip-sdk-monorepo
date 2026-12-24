@@ -221,6 +221,27 @@ describe(getOpenSwapDepositChannelSchema, () => {
     },
   );
 
+  it('rejects a min price that does not fit in a u256', () => {
+    expect(() =>
+      getOpenSwapDepositChannelSchema('mainnet').parse({
+        ...swapBody,
+        fillOrKillParams: { ...swapBody.fillOrKillParams, minPriceX128: (2n ** 256n).toString() },
+      }),
+    ).toThrow('must be less than 2^256');
+  });
+
+  it.each(['recommendedSlippageTolerancePercent', 'recommendedLivePriceSlippageTolerancePercent'])(
+    'rejects a %s that does not fit in the column',
+    (key) => {
+      expect(
+        getOpenSwapDepositChannelSchema('mainnet').safeParse({
+          ...swapBody,
+          quote: { egressAmount: '1', estimatedPrice: '1', [key]: 1e35 },
+        }).success,
+      ).toBe(false);
+    },
+  );
+
   it.each([
     ['amount', { amount: '1.5' }],
     ['quote egress amount', { quote: { egressAmount: 'abc', estimatedPrice: '1' } }],

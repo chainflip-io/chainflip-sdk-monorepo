@@ -6,6 +6,7 @@ import { isHex } from '@chainflip/utils/string';
 import { isValidTronAddress } from '@chainflip/utils/tron';
 import * as ethers from 'ethers';
 import { assert } from '../guards.js';
+import { DOT_PREFIX } from '../parsers.js';
 
 export type AddressValidator = (address: string) => boolean;
 
@@ -13,8 +14,8 @@ export const validatePolkadotAddress: AddressValidator = (address) => {
   if (isHex(address)) return address.length === 66;
 
   try {
-    ss58.decode(address);
-    return true;
+    // the state chain rejects addresses that are encoded for other substrate networks
+    return ss58.decode(address).ss58Format === DOT_PREFIX;
   } catch {
     return false;
   }

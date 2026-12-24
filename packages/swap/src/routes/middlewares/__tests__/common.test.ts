@@ -146,6 +146,7 @@ describe(handleError, () => {
       'AccountAlreadyExists',
       'Account already exists, cannot open an account creation deposit channel.',
     ],
+    ['OraclePriceNotAvailable', 'Oracle price not available for one or more of the assets.'],
   ])('maps the client error %s of the swapping pallet to a bad request', (name, description) => {
     const res = callHandleError(new Error(moduleError('Swapping', name, description)));
 
@@ -154,11 +155,22 @@ describe(handleError, () => {
   });
 
   it.each([
-    moduleError(
-      'Swapping',
-      'OraclePriceNotAvailable',
-      'Oracle price not available for one or more of the assets.',
-    ),
+    'Invalid CCM',
+    'Destination chain does not support CCM',
+    'Vault swaps with CCM are not supported for the Bitcoin Chain',
+    'BoostFeeTooHigh',
+    'OraclePriceNotAvailable',
+  ])('maps the client dispatch error "%s" to a bad request', (message) => {
+    const res = callHandleError(new Error(`RPC error [-32021]: DispatchError: ${message}`));
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ message });
+  });
+
+  it.each([
+    'RPC error [-32021]: DispatchError: Failed to load Solana API environment',
+    'RPC error [-32021]: DispatchError: LiquidityDepositDisabled',
+    'RPC error [-32603]: DispatchError: Invalid CCM',
     moduleError(
       'Swapping',
       'LiquidityDepositDisabled',

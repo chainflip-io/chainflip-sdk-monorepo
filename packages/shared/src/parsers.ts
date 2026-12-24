@@ -17,11 +17,20 @@ export const booleanString = z
 export const numericString = z.string().regex(/^[0-9]+$/);
 export const numericOrEmptyString = z.string().regex(/^[0-9]*$/);
 export const hexString = z.string().refine((v): v is `0x${string}` => /^0x[0-9a-f]*$/i.test(v));
+// the rpc nodes decode these into bytes and reject an odd number of digits or a `0X` prefix
+export const hexBytes = z
+  .string()
+  .refine((v): v is `0x${string}` => /^0x([0-9a-fA-F]{2})*$/.test(v), {
+    message: 'must be a hex string of whole bytes',
+  });
+export const hexStringWithByteSize = (byteSize: number) =>
+  hexBytes.refine((v) => v.length === 2 + byteSize * 2, {
+    message: `must be exactly ${byteSize} bytes`,
+  });
 export const hexStringWithMaxByteSize = (maxByteSize: number) =>
-  hexString.refine((val) => val.length / 2 <= maxByteSize + 1, {
+  hexBytes.refine((val) => val.length / 2 <= maxByteSize + 1, {
     message: `String must be less than or equal to ${maxByteSize} bytes`,
   });
-export const basisPoints = z.number().int({ message: 'must be in basis points' });
 
 export const DOT_PREFIX = 0;
 
@@ -48,6 +57,11 @@ export const tronAddress = z.string().refine(isValidTronAddress, {
 });
 
 export const u16 = z.number().int().nonnegative().max(0xffff); // 2^16 - 1 = 65_535
+export const basisPoints = z
+  .number()
+  .int({ message: 'must be in basis points' })
+  .nonnegative()
+  .max(0xffff); // the state chain stores basis points as a u16
 export const u32 = z.number().int().nonnegative().max(0xffffffff); // 2^32 - 1 = 4_294_967_295
 
 export const u128 = z
@@ -58,6 +72,13 @@ export const u128 = z
   ])
   .transform((arg) => BigInt(arg))
   .refine((n) => n < 2n ** 128n, { message: 'must be less than 2^128' });
+
+// kept as a decimal string, the format in which prices are exchanged with the sdk
+export const u256String = numericString.refine(
+  // refinements also run if the regex does not match, and `BigInt` throws for non-numeric strings
+  (v) => !/^[0-9]+$/.test(v) || BigInt(v) < 2n ** 256n,
+  { message: 'must be less than 2^256' },
+);
 
 export const unsignedInteger = u128;
 
