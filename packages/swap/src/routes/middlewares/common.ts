@@ -42,7 +42,7 @@ const swappingModuleErrorRegex =
 
 // swapping pallet errors caused by invalid user-supplied parameters of the extrinsics submitted by
 // this service (opening deposit channels, encoding vault swaps, opening account creation channels).
-// other errors of the pallet (e.g. safe mode, missing oracle prices) are server-side problems
+// other errors of the pallet (e.g. safe mode) are server-side problems
 const clientSwappingModuleErrors = new Set([
   'IncompatibleAssetAndAddress',
   'InvalidEgressAddress',
@@ -66,10 +66,20 @@ const clientSwappingModuleErrors = new Set([
   'AccountAlreadyExists',
 ]);
 
+// raised if `maxOraclePriceSlippage` is set and one of the assets has no oracle. it is not raised for
+// stale prices. opening a channel returns a module error, the encoding rpcs return a dispatch error
+const oracleNotSupportedRegex = /^RPC error \[-3202[14]\]: .*\bOraclePriceNotAvailable\b/;
+
 const toServiceError = (error: unknown): ServiceError | null => {
   if (error instanceof ServiceError) return error;
 
   if (error instanceof Error) {
+    if (oracleNotSupportedRegex.test(error.message)) {
+      return ServiceError.badRequest(
+        'maxOraclePriceSlippage is not supported for this route, at least one of the assets has no oracle price',
+      );
+    }
+
     const match = swappingModuleErrorRegex.exec(error.message);
     if (match && clientSwappingModuleErrors.has(match[1])) {
       return ServiceError.badRequest(`${match[1]}: ${match[2]}`);
