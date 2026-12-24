@@ -134,6 +134,9 @@ export default z
         'The upper limit in USD value for DCA v2 eligibility. If undefined, DCA v2 is disabled.',
       ),
     DCA_CHUNK_INTERVAL_BLOCKS: optionalNumber(2),
+    NON_BTC_RECOMMENDED_RETRY_DURATION_MINUTES: optionalNumber(5).describe(
+      'The retry duration recommended in quotes for pairs that do not include BTC',
+    ),
     FULLY_DISABLED_INTERNAL_ASSETS: internalAssetCsv('FULLY_DISABLED_INTERNAL_ASSETS'),
     DCA_DISABLED_INTERNAL_ASSETS: internalAssetCsv('DCA_DISABLED_INTERNAL_ASSETS'),
     DISABLED_DEPOSIT_INTERNAL_ASSETS: internalAssetCsv('DISABLED_DEPOSIT_INTERNAL_ASSETS'),

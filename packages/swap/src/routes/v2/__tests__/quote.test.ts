@@ -667,6 +667,38 @@ describe('server', () => {
       expect(sendSpy).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      { src: 'Eth', dest: 'Usdc', expected: 12 },
+      { src: 'Btc', dest: 'Usdc', expected: 30 },
+      { src: 'Usdc', dest: 'Btc', expected: 30 },
+    ] as const)(
+      'recommends a retry duration of $expected minutes for $src to $dest',
+      async ({ src, dest, expected }) => {
+        env.NON_BTC_RECOMMENDED_RETRY_DURATION_MINUTES = 12;
+        vi.spyOn(WsClient.prototype, 'sendRequest').mockResolvedValueOnce({
+          broker_commission: buildFee('Usdc', 0),
+          ingress_fee: buildFee(src, 25000),
+          egress_fee: buildFee(dest, 0),
+          network_fee: buildFee('Usdc', 100100),
+          intermediary: null,
+          output: BigInt(100e6),
+        });
+
+        const params = new URLSearchParams({
+          srcChain: internalAssetToRpcAsset[src].chain,
+          srcAsset: internalAssetToRpcAsset[src].asset,
+          destChain: internalAssetToRpcAsset[dest].chain,
+          destAsset: internalAssetToRpcAsset[dest].asset,
+          amount: (1e9).toString(),
+        });
+
+        const { body, status } = await request(server).get(`/v2/quote?${params.toString()}`);
+
+        expect(status).toBe(200);
+        expect(body[0].recommendedRetryDurationMinutes).toBe(expected);
+      },
+    );
+
     it('returns the correct live price slippage tolerance percent for stable asset pair', async () => {
       mockRpcResponse((url, data: any) => {
         if (data.method === 'cf_environment') {
