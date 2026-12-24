@@ -12,7 +12,12 @@ import {
   getVaultSwapParameterEncodingRequestSchema,
 } from '@/shared/broker.js';
 import { stringifyBigInts } from '@/shared/objects.js';
-import { asyncHandler, jsonBodyParser, maintenanceMode } from './middlewares/common.js';
+import {
+  accountCreationChannelsEnabled,
+  asyncHandler,
+  jsonBodyParser,
+  maintenanceMode,
+} from './middlewares/common.js';
 import { encodeCfParameters } from '../handlers/encodeCfParameters.js';
 import { encodeVaultSwapData } from '../handlers/encodeVaultSwapData.js';
 import networkInfo from '../handlers/networkInfo.js';
@@ -81,6 +86,7 @@ export const createApiRouter = (network: ChainflipNetwork) => {
   router.post(
     '/openAccountCreationDepositChannel',
     maintenanceMode,
+    accountCreationChannelsEnabled,
     jsonBodyParser(),
     withBody(getAccountCreationDepositChannelSchema(network), async (body, res, req) => {
       res

@@ -155,6 +155,30 @@ describe(createApiRouter, () => {
     });
   });
 
+  it('responds with 503 if account creation channels are disabled', async () => {
+    env.DISABLE_ACCOUNT_CREATION_CHANNELS = true;
+
+    const res = await request(app).post('/api/openAccountCreationDepositChannel').send({});
+
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({
+      message: 'Account creation deposit channels are currently unavailable',
+    });
+    expect(openAccountCreationDepositChannel).not.toHaveBeenCalled();
+  });
+
+  it('keeps the other routes available if account creation channels are disabled', async () => {
+    env.DISABLE_ACCOUNT_CREATION_CHANNELS = true;
+    vi.mocked(networkInfo).mockResolvedValueOnce({ assets: [] } as never);
+    vi.mocked(openSwapDepositChannel).mockResolvedValueOnce({ id: '1-Ethereum-2' } as never);
+
+    expect((await request(app).get('/api/networkInfo')).status).toBe(200);
+    expect(
+      (await request(app).post('/api/openSwapDepositChannel').send(openSwapDepositChannelBody))
+        .status,
+    ).toBe(201);
+  });
+
   it('forwards service errors to the error handler', async () => {
     vi.mocked(openSwapDepositChannel).mockRejectedValueOnce(
       ServiceError.badRequest('too many channels'),
