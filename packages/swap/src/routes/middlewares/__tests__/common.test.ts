@@ -170,7 +170,19 @@ describe(handleError, () => {
     });
   });
 
+  it.each(['Invalid CCM', 'Destination chain does not support CCM', 'BoostFeeTooHigh'])(
+    'maps the client dispatch error "%s" to a bad request',
+    (message) => {
+      const res = callHandleError(new Error(`RPC error [-32021]: DispatchError: ${message}`));
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith({ message });
+    },
+  );
+
   it.each([
+    'RPC error [-32021]: DispatchError: LiquidityDepositDisabled',
+    'RPC error [-32021]: DispatchError: Failed to load Solana API environment',
     moduleError(
       'Swapping',
       'LiquidityDepositDisabled',

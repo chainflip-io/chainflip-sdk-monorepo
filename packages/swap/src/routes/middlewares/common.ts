@@ -64,11 +64,17 @@ const clientSwappingModuleErrors = new Set([
   'InvalidUserSignatureData',
   'InvalidTransactionMetadata',
   'AccountAlreadyExists',
+  // returned by the encoding rpcs as plain messages
+  'Invalid CCM',
+  'Destination chain does not support CCM',
 ]);
 
 // raised if `maxOraclePriceSlippage` is set and one of the assets has no oracle. it is not raised for
 // stale prices. opening a channel returns a module error, the encoding rpcs return a dispatch error
 const oracleNotSupportedRegex = /^RPC error \[-3202[14]\]: .*\bOraclePriceNotAvailable\b/;
+
+// the encoding rpcs return the name of a pallet error or a plain message instead of a module error
+const dispatchErrorRegex = /^RPC error \[-32021\]: DispatchError: (.+)$/;
 
 const toServiceError = (error: unknown): ServiceError | null => {
   if (error instanceof ServiceError) return error;
@@ -83,6 +89,11 @@ const toServiceError = (error: unknown): ServiceError | null => {
     const match = swappingModuleErrorRegex.exec(error.message);
     if (match && clientSwappingModuleErrors.has(match[1])) {
       return ServiceError.badRequest(`${match[1]}: ${match[2]}`);
+    }
+
+    const dispatchError = dispatchErrorRegex.exec(error.message)?.[1];
+    if (dispatchError && clientSwappingModuleErrors.has(dispatchError)) {
+      return ServiceError.badRequest(dispatchError);
     }
   }
 
