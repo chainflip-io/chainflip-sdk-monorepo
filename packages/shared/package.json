@@ -20,7 +20,7 @@
   "license": "ISC",
   "dependencies": {
     "@chainflip/bitcoin": "2.3.4",
-    "@chainflip/rpc": "2.3.4",
+    "@chainflip/rpc": "2.3.5",
     "@chainflip/utils": "2.3.7",
     "@chainflip/solana": "2.3.3",
     "axios": "^1.22.0",
