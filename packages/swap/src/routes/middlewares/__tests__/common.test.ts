@@ -159,6 +159,18 @@ describe(handleError, () => {
       'OraclePriceNotAvailable',
       'Oracle price not available for one or more of the assets.',
     ),
+    'RPC error [-32021]: DispatchError: OraclePriceNotAvailable',
+  ])('responds with a bad request if a route does not support oracle prices: %s', (message) => {
+    const res = callHandleError(new Error(message));
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({
+      message:
+        'maxOraclePriceSlippage is not supported for this route, at least one of the assets has no oracle price',
+    });
+  });
+
+  it.each([
     moduleError(
       'Swapping',
       'LiquidityDepositDisabled',
