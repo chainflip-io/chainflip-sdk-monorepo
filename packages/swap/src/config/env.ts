@@ -152,6 +152,7 @@ export default z
         ),
     ),
     DISABLE_BOOST_QUOTING: optionalBoolean,
+    DISABLE_ACCOUNT_CREATION_CHANNELS: optionalBoolean,
     STABLE_COIN_SLIPPAGE_MIN_PRICE: optionalNumber(0.995).describe(
       'The targeted minimum price for stable coin swaps when providing a slippage recommendation',
     ),

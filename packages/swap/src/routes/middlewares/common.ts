@@ -100,6 +100,15 @@ export const maintenanceMode: RequestHandler = (req, res, next) => {
   next();
 };
 
+export const accountCreationChannelsEnabled: RequestHandler = (req, res, next) => {
+  if (env.DISABLE_ACCOUNT_CREATION_CHANNELS) {
+    next(ServiceError.unavailable('Account creation deposit channels are currently unavailable'));
+    return;
+  }
+
+  next();
+};
+
 export const quoteMiddleware: RequestHandler = (req, res, next) => {
   if (env.DISABLE_QUOTING) {
     if (
