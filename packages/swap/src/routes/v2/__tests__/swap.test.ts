@@ -4,7 +4,7 @@ import { Server } from 'http';
 import request from 'supertest';
 import { vi, describe, it, beforeEach, afterEach, expect, beforeAll } from 'vitest';
 import { environment, mockRpcResponse } from '@/shared/tests/fixtures.js';
-import prisma from '../../../client.js';
+import prisma, { Prisma } from '../../../client.js';
 import env from '../../../config/env.js';
 import metadata from '../../../event-handlers/__tests__/metadata.json' with { type: 'json' };
 import {
@@ -1214,6 +1214,204 @@ describe('server', () => {
       expect(req2.status).toBe(200);
       expect(req1.body).toStrictEqual(req2.body);
     });
+
+    describe('channels with several failed deposits', () => {
+      const issuedBlock = 16313922;
+      const nativeChannelId = 15820n;
+
+      const createSwapDepositChannel = async () => {
+        const { id } = await prisma.swapDepositChannel.create({
+          data: {
+            channelId: nativeChannelId,
+            srcChain: 'Tron',
+            srcAsset: 'Trx',
+            depositAddress: 'TSwapDepositChannel',
+            destAsset: 'Eth',
+            destAddress: '0xac16d8adbd217576a540a625e873448cecdb21e2',
+            issuedBlock,
+            totalBrokerCommissionBps: 0,
+            openingFeePaid: 0,
+          },
+        });
+        return { swapDepositChannelId: id };
+      };
+
+      const createAccountCreationDepositChannel = async () => {
+        const { id } = await prisma.accountCreationDepositChannel.create({
+          data: {
+            channelId: nativeChannelId,
+            chain: 'Tron',
+            asset: 'Trx',
+            depositAddress: 'TAccountCreationDepositChannel',
+            issuedBlock,
+            depositChainExpiryBlock: 1n,
+            lpAccountId: 'cFNzKSS48cZ1xQmdub2ykc2LUc5UZS2YjLaZBUvmxoXHjMMVh',
+            refundAddress: 'TRefundAddress',
+            openingFeePaid: 0,
+            maxBoostFeeBps: 0,
+            isExpired: false,
+            openedThroughBackend: false,
+            createdAt: new Date(),
+          },
+        });
+        return { accountCreationDepositChannelId: id };
+      };
+
+      const createFailedSwap = (
+        channel: { swapDepositChannelId: bigint } | { accountCreationDepositChannelId: bigint },
+        data: Pick<
+          Prisma.FailedSwapUncheckedCreateInput,
+          'reason' | 'depositAmount' | 'failedBlockIndex' | 'refundBroadcastId'
+        >,
+      ) =>
+        prisma.failedSwap.create({
+          data: { ...channel, ...data, srcChain: 'Tron', srcAsset: 'Trx', failedAt: new Date() },
+        });
+
+      const createRefundBroadcast = () =>
+        prisma.broadcast.create({
+          data: {
+            nativeId: 1226n,
+            chain: 'Tron',
+            requestedAt: new Date(),
+            requestedBlockIndex: '16313937-1',
+            succeededAt: new Date(),
+            succeededBlockIndex: '16313950-1',
+            transactionRef: 'refund-tx-ref',
+          },
+        });
+
+      describe.each([
+        ['swap', createSwapDepositChannel],
+        ['account creation', createAccountCreationDepositChannel],
+      ])('%s channel', (_, createChannel) => {
+        it.each([
+          { position: 'before', dustHasRefund: false },
+          { position: 'after', dustHasRefund: false },
+          { position: 'before', dustHasRefund: true },
+          { position: 'after', dustHasRefund: true },
+        ])(
+          'returns the rejected deposit if dust is saved $position it (dust linked to refund: $dustHasRefund)',
+          async ({ position, dustHasRefund }) => {
+            const channel = await createChannel();
+            const { id: refundBroadcastId } = await createRefundBroadcast();
+
+            const createDust = () =>
+              createFailedSwap(channel, {
+                reason: 'BelowMinimumDeposit',
+                depositAmount: 1,
+                failedBlockIndex: '16313936-465',
+                refundBroadcastId: dustHasRefund ? refundBroadcastId : null,
+              });
+
+            if (position === 'before') await createDust();
+            await createFailedSwap(channel, {
+              reason: 'TransactionRejectedByBroker',
+              depositAmount: 260000000,
+              failedBlockIndex: '16313936-466',
+              refundBroadcastId,
+            });
+            if (position === 'after') await createDust();
+
+            const { body, status } = await request(server).get(
+              `/v2/swaps/${issuedBlock}-Tron-${nativeChannelId}`,
+            );
+
+            expect(status).toBe(200);
+            expect(body).toMatchObject({
+              state: 'FAILED',
+              deposit: {
+                amount: '260000000',
+                failure: {
+                  mode: 'DEPOSIT_REJECTED',
+                  reason: { name: 'TransactionRejectedByBroker' },
+                },
+              },
+              refundEgress: { amount: '260000000', txRef: 'refund-tx-ref' },
+            });
+          },
+        );
+
+        it('returns the latest failed deposit if none was rejected', async () => {
+          const channel = await createChannel();
+          await createFailedSwap(channel, {
+            reason: 'BelowMinimumDeposit',
+            depositAmount: 1,
+            failedBlockIndex: '16313936-465',
+          });
+          await createFailedSwap(channel, {
+            reason: 'BelowMinimumDeposit',
+            depositAmount: 3,
+            failedBlockIndex: '16313939-486',
+          });
+
+          const { body, status } = await request(server).get(
+            `/v2/swaps/${issuedBlock}-Tron-${nativeChannelId}`,
+          );
+
+          expect(status).toBe(200);
+          expect(body.deposit.amount).toBe('3');
+          expect(body.refundEgress).toBeUndefined();
+        });
+      });
+    });
+
+    it.each(['before', 'after'])(
+      'returns the rejected deposit of a bitcoin transaction if dust is saved %s it',
+      async (position) => {
+        const txRef = '9dccc57dc24a62635e946b06629a01646741e728edeacfed0e30d9638e82b378';
+        const { id: refundBroadcastId } = await prisma.broadcast.create({
+          data: {
+            nativeId: 1226n,
+            chain: 'Bitcoin',
+            requestedAt: new Date(),
+            requestedBlockIndex: '3614958-1117',
+            succeededAt: new Date(),
+            succeededBlockIndex: '3615072-1060',
+            transactionRef: 'refund-tx-ref',
+          },
+        });
+        const common = {
+          srcChain: 'Bitcoin',
+          srcAsset: 'Btc',
+          depositTransactionRef: txRef,
+          failedAt: new Date(),
+          // the refund is linked to every failed deposit of the transaction
+          refundBroadcastId,
+        } as const;
+        const dust = {
+          ...common,
+          reason: 'BelowMinimumDeposit',
+          depositAmount: 1,
+          failedBlockIndex: '3614958-464',
+        } as const;
+        const rejected = {
+          ...common,
+          reason: 'TransactionRejectedByBroker',
+          depositAmount: 1000000,
+          failedBlockIndex: '3614958-465',
+        } as const;
+
+        const [first, second] = position === 'before' ? [dust, rejected] : [rejected, dust];
+        await prisma.failedSwap.create({ data: first });
+        await prisma.failedSwap.create({ data: second });
+
+        const { body, status } = await request(server).get(`/v2/swaps/${txRef}`);
+
+        expect(status).toBe(200);
+        expect(body).toMatchObject({
+          state: 'FAILED',
+          deposit: {
+            amount: '1000000',
+            failure: {
+              mode: 'DEPOSIT_REJECTED',
+              reason: { name: 'TransactionRejectedByBroker' },
+            },
+          },
+          refundEgress: { amount: '1000000', txRef: 'refund-tx-ref' },
+        });
+      },
+    );
 
     it(`retrieves a swap from an onChain origin in ${StateV2.Swapping}`, async () => {
       const accountId = 'cFNzKSS48cZ1xQmdub2ykc2LUc5UZS2YjLaZBUvmxoXHjMMVh';

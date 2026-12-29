@@ -116,6 +116,18 @@ export const swapIdSchema = z.union([channelIdSchema, swapRequestIdSchema, txRef
 
 export type SwapId = z.output<typeof swapIdSchema>;
 
+const findMostRelevantFailedSwap = <
+  T extends Pick<FailedSwap, 'id' | 'reason' | 'refundBroadcastId'>,
+>(
+  failedSwaps: T[],
+): T | undefined => {
+  const getPriority = (failedSwap: T) =>
+    (failedSwap.reason === 'TransactionRejectedByBroker' ? 2 : 0) +
+    (failedSwap.refundBroadcastId !== null ? 1 : 0);
+
+  return [...failedSwaps].sort((a, b) => getPriority(b) - getPriority(a) || b.id - a.id).at(0);
+};
+
 export const getLatestSwapForId = async (id: SwapId) => {
   let swapRequest;
   let failedSwap;
@@ -174,7 +186,7 @@ export const getLatestSwapForId = async (id: SwapId) => {
     swapRequest = channel.swapRequests.at(0);
     // swap request will have no swaps for failed ccm swaps: https://scan.chainflip.io/blocks/4716217
     if (!swapRequest || (swapRequest.completedAt && !swapRequest.swaps.length)) {
-      failedSwap = channel.failedSwaps.at(0);
+      failedSwap = findMostRelevantFailedSwap(channel.failedSwaps);
     }
   } else if (id.type === 'swapRequest') {
     swapRequest = await prisma.swapRequest.findUnique({
@@ -198,13 +210,15 @@ export const getLatestSwapForId = async (id: SwapId) => {
         })
       : null;
     if (!swapRequest) {
-      [failedSwap, pendingVaultSwap] = await Promise.all([
-        prisma.failedSwap.findFirst({
+      let failedSwaps;
+      [failedSwaps, pendingVaultSwap] = await Promise.all([
+        prisma.failedSwap.findMany({
           where: { depositTransactionRef: id.txRef },
           include: failedSwapWithChannelsInclude,
         }),
         getPendingVaultSwap(id),
       ]);
+      failedSwap = findMostRelevantFailedSwap(failedSwaps);
     }
   }
 
