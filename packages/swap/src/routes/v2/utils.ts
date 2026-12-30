@@ -35,13 +35,11 @@ const failedSwapInclude = { refundBroadcast: true } as const;
 const beneficiaryInclude = { type: true, account: true, commissionBps: true } as const;
 
 const accountCreationDepositChannelInclude = {
-  failedSwaps: { select: failedSwapInclude },
   swapBeneficiaries: { select: beneficiaryInclude },
 } as const;
 
 const swapDepositChannelInclude = {
   failedBoosts: true,
-  failedSwaps: { select: failedSwapInclude },
   beneficiaries: { select: beneficiaryInclude },
 } as const;
 
@@ -116,18 +114,13 @@ export const swapIdSchema = z.union([channelIdSchema, swapRequestIdSchema, txRef
 
 export type SwapId = z.output<typeof swapIdSchema>;
 
-const findMostRelevantFailedSwap = <
-  T extends Pick<FailedSwap, 'id' | 'reason' | 'refundBroadcastId'>,
->(
-  failedSwaps: T[],
-): T | undefined => {
-  const getPriority = (failedSwap: T) => {
-    if (failedSwap.reason === 'TransactionRejectedByBroker') return 2;
-    return failedSwap.refundBroadcastId !== null ? 1 : 0;
-  };
+const isDust = ({ reason }: Pick<FailedSwap, 'reason'>) =>
+  reason === 'BelowMinimumDeposit' || reason === 'NotEnoughToPayFees';
 
-  return [...failedSwaps].sort((a, b) => getPriority(b) - getPriority(a) || b.id - a.id).at(0);
-};
+const findMostRelevantFailedSwap = <T extends Pick<FailedSwap, 'id' | 'reason'>>(
+  failedSwaps: T[],
+): T | undefined =>
+  [...failedSwaps].sort((a, b) => Number(isDust(a)) - Number(isDust(b)) || b.id - a.id).at(0);
 
 export const getLatestSwapForId = async (id: SwapId) => {
   let swapRequest;

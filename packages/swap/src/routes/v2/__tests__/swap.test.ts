@@ -1357,7 +1357,37 @@ describe('server', () => {
           expect(body.refundEgress).toBeUndefined();
         });
 
-        it('returns the latest failed deposit if none was rejected', async () => {
+        it('returns a later deposit that failed for another reason over an older rejected one', async () => {
+          const channel = await createChannel();
+          const { id: refundBroadcastId } = await createRefundBroadcast();
+          await createFailedSwap(channel, {
+            reason: 'TransactionRejectedByBroker',
+            depositAmount: 260000000,
+            failedBlockIndex: '16313936-466',
+            refundBroadcastId,
+          });
+          await createFailedSwap(channel, {
+            reason: 'DepositWitnessRejected',
+            depositAmount: 500000000,
+            failedBlockIndex: '16313939-486',
+          });
+          await createFailedSwap(channel, {
+            reason: 'NotEnoughToPayFees',
+            depositAmount: 3,
+            failedBlockIndex: '16313940-486',
+          });
+
+          const { body, status } = await request(server).get(
+            `/v2/swaps/${issuedBlock}-Tron-${nativeChannelId}`,
+          );
+
+          expect(status).toBe(200);
+          expect(body.deposit.amount).toBe('500000000');
+          expect(body.deposit.failure.reason.name).toBe('DepositWitnessRejected');
+          expect(body.refundEgress).toBeUndefined();
+        });
+
+        it('returns the latest failed deposit if all of them are dust', async () => {
           const channel = await createChannel();
           await createFailedSwap(channel, {
             reason: 'BelowMinimumDeposit',
