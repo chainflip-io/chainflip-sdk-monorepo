@@ -121,9 +121,10 @@ const findMostRelevantFailedSwap = <
 >(
   failedSwaps: T[],
 ): T | undefined => {
-  const getPriority = (failedSwap: T) =>
-    (failedSwap.reason === 'TransactionRejectedByBroker' ? 2 : 0) +
-    (failedSwap.refundBroadcastId !== null ? 1 : 0);
+  const getPriority = (failedSwap: T) => {
+    if (failedSwap.reason === 'TransactionRejectedByBroker') return 2;
+    return failedSwap.refundBroadcastId !== null ? 1 : 0;
+  };
 
   return [...failedSwaps].sort((a, b) => getPriority(b) - getPriority(a) || b.id - a.id).at(0);
 };

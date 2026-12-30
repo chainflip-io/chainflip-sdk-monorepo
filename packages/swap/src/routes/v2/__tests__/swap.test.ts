@@ -1332,6 +1332,31 @@ describe('server', () => {
           },
         );
 
+        it('returns the latest rejected deposit even if its refund is not linked yet', async () => {
+          const channel = await createChannel();
+          const { id: refundBroadcastId } = await createRefundBroadcast();
+          await createFailedSwap(channel, {
+            reason: 'TransactionRejectedByBroker',
+            depositAmount: 260000000,
+            failedBlockIndex: '16313936-466',
+            refundBroadcastId,
+          });
+          await createFailedSwap(channel, {
+            reason: 'TransactionRejectedByBroker',
+            depositAmount: 100000000,
+            failedBlockIndex: '16313939-486',
+          });
+
+          const { body, status } = await request(server).get(
+            `/v2/swaps/${issuedBlock}-Tron-${nativeChannelId}`,
+          );
+
+          expect(status).toBe(200);
+          expect(body.deposit.amount).toBe('100000000');
+          expect(body.deposit.failure.reason.name).toBe('TransactionRejectedByBroker');
+          expect(body.refundEgress).toBeUndefined();
+        });
+
         it('returns the latest failed deposit if none was rejected', async () => {
           const channel = await createChannel();
           await createFailedSwap(channel, {
