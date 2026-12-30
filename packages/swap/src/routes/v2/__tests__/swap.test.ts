@@ -520,7 +520,7 @@ describe('server', () => {
     beforeEach(async () => {
       const time = new Date('2022-01-01');
       vi.useFakeTimers({ toFake: ['performance'] }).setSystemTime(time);
-      await prisma.$queryRaw`TRUNCATE TABLE "Egress", "Broadcast", "Swap", "SwapDepositChannel", private."DepositChannel", "Swap", "FailedSwap", "IgnoredEgress", "StateChainError", "SwapRequest", "Pool", "ChainTracking", "LiquidationSwapInfo" CASCADE`;
+      await prisma.$queryRaw`TRUNCATE TABLE "Egress", "Broadcast", "Swap", "SwapDepositChannel", "AccountCreationDepositChannel", private."DepositChannel", "Swap", "FailedSwap", "IgnoredEgress", "StateChainError", "SwapRequest", "Pool", "ChainTracking", "LiquidationSwapInfo" CASCADE`;
       await createChainTrackingInfo(time);
       await createPools();
       oldEnv = { ...env };
