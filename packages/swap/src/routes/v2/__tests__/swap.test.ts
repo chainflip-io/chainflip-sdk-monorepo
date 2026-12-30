@@ -1387,15 +1387,43 @@ describe('server', () => {
           expect(body.refundEgress).toBeUndefined();
         });
 
-        it('returns the latest failed deposit if all of them are dust', async () => {
+        it.each([
+          { position: 'before', amounts: [1, 3000000] },
+          { position: 'after', amounts: [3000000, 1] },
+        ])(
+          'returns the largest deposit below the minimum if a smaller one is saved $position it',
+          async ({ amounts }) => {
+            const channel = await createChannel();
+            await createFailedSwap(channel, {
+              reason: 'BelowMinimumDeposit',
+              depositAmount: amounts[0],
+              failedBlockIndex: '16313936-465',
+            });
+            await createFailedSwap(channel, {
+              reason: 'BelowMinimumDeposit',
+              depositAmount: amounts[1],
+              failedBlockIndex: '16313939-486',
+            });
+
+            const { body, status } = await request(server).get(
+              `/v2/swaps/${issuedBlock}-Tron-${nativeChannelId}`,
+            );
+
+            expect(status).toBe(200);
+            expect(body.deposit.amount).toBe('3000000');
+            expect(body.refundEgress).toBeUndefined();
+          },
+        );
+
+        it('returns the latest deposit below the minimum if the amounts are equal', async () => {
           const channel = await createChannel();
           await createFailedSwap(channel, {
             reason: 'BelowMinimumDeposit',
-            depositAmount: 1,
+            depositAmount: 3,
             failedBlockIndex: '16313936-465',
           });
           await createFailedSwap(channel, {
-            reason: 'BelowMinimumDeposit',
+            reason: 'NotEnoughToPayFees',
             depositAmount: 3,
             failedBlockIndex: '16313939-486',
           });
@@ -1405,7 +1433,7 @@ describe('server', () => {
           );
 
           expect(status).toBe(200);
-          expect(body.deposit.amount).toBe('3');
+          expect(body.deposit.failure.reason.name).toBe('NotEnoughToPayFees');
           expect(body.refundEgress).toBeUndefined();
         });
       });
