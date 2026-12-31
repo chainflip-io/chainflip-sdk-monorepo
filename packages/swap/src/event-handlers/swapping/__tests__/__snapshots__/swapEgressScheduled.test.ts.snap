@@ -22,6 +22,7 @@ exports[`swapEgressScheduled > adds an egress and fee to a swap request 1`] = `
     "amount": "4945198948008612506",
     "broadcastId": null,
     "chain": "Ethereum",
+    "fallbackBroadcastId": null,
     "fallbackDestinationAddress": null,
     "id": Any<BigInt>,
     "inFlightPayoutId": null,
