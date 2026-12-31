@@ -282,8 +282,8 @@ importers:
         specifier: 2.3.4
         version: 2.3.4(typescript@5.9.3)
       '@chainflip/rpc':
-        specifier: 2.3.4
-        version: 2.3.4
+        specifier: 2.3.5
+        version: 2.3.5
       '@chainflip/solana':
         specifier: 2.3.3
         version: 2.3.3(bufferutil@4.2.0)(typescript@5.9.3)
@@ -313,8 +313,8 @@ importers:
         specifier: 2.3.4
         version: 2.3.4(typescript@5.9.3)
       '@chainflip/rpc':
-        specifier: 2.3.4
-        version: 2.3.4
+        specifier: 2.3.5
+        version: 2.3.5
       '@chainflip/solana':
         specifier: 2.3.3
         version: 2.3.3(bufferutil@4.2.0)(typescript@5.9.3)
@@ -374,8 +374,8 @@ importers:
         specifier: 2.3.3
         version: 2.3.3(supports-color@7.2.0)
       '@chainflip/rpc':
-        specifier: 2.3.4
-        version: 2.3.4
+        specifier: 2.3.5
+        version: 2.3.5
       '@chainflip/solana':
         specifier: 2.3.3
         version: 2.3.3(bufferutil@4.2.0)(typescript@5.9.3)
@@ -570,6 +570,9 @@ packages:
 
   '@chainflip/rpc@2.3.4':
     resolution: {integrity: sha512-MjjfESIGRctgawP/dECAPwHArx0Vj3yHtRHE+LwUTXqvyy4JiToRsdLWTECvKyAkjWB1dL7h+CjYO/ddZHsudg==}
+
+  '@chainflip/rpc@2.3.5':
+    resolution: {integrity: sha512-ODZVfZXBLauR4BePqBtwGY9KKjMbvXEzlvdy2pRnJqnkXupfkSG3yaKupBo+H6461Byw95r4pKURePkmdJxWlw==}
 
   '@chainflip/scale@2.3.1':
     resolution: {integrity: sha512-n9cLSfWCbzFlc9boXISn7fXjL60AVRG700h7rnANxdcIFdE6M2hCK5qCoMM6yMriY/1yUeVzp4tc8MUzNVyYUg==}
@@ -5532,6 +5535,11 @@ snapshots:
       - supports-color
 
   '@chainflip/rpc@2.3.4':
+    dependencies:
+      '@chainflip/utils': 2.3.3
+      zod: 4.6.7
+
+  '@chainflip/rpc@2.3.5':
     dependencies:
       '@chainflip/utils': 2.3.3
       zod: 4.6.7

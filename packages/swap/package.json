@@ -55,7 +55,7 @@
   "dependencies": {
     "@chainflip/bitcoin": "2.3.4",
     "@chainflip/processor": "2.3.5",
-    "@chainflip/rpc": "2.3.4",
+    "@chainflip/rpc": "2.3.5",
     "@chainflip/utils": "2.3.7",
     "@chainflip/redis": "2.3.3",
     "@chainflip/solana": "2.3.3",
